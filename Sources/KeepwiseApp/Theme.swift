@@ -1,0 +1,426 @@
+import SwiftUI
+import AppKit
+import Observation
+import KeepwiseCore
+
+/// Observable text scale store so changing text size (⌘+ / ⌘− / ⌘0 or Settings) reflows views smoothly
+/// WITHOUT destroying sheets, scroll positions or open text fields via `.id(...)`.
+@MainActor @Observable
+final class TextScaleStore {
+    static let shared = TextScaleStore()
+    var index: Int {
+        didSet {
+            let clamped = min(max(index, 0), Theme.textSizes.count - 1)
+            if clamped != index { index = clamped; return }
+            if UserDefaults.standard.integer(forKey: "textSize") != clamped {
+                UserDefaults.standard.set(clamped, forKey: "textSize")
+            }
+        }
+    }
+    var scale: CGFloat { Theme.textSizes[min(max(index, 0), Theme.textSizes.count - 1)].scale }
+
+    private init() {
+        let saved = UserDefaults.standard.integer(forKey: "textSize")
+        self.index = min(max(saved, 0), Theme.textSizes.count - 1)
+    }
+}
+
+/// Keepwise visual language.
+/// Colour palette calibrated for WCAG AA/AAA contrast in both Light and Dark appearances, with high-contrast support.
+/// Photo titles are set in New York (Apple's serif) like album captions; data stays in SF with tabular figures.
+enum Theme {
+    static func dynamic(light: NSColor, dark: NSColor, highContrastLight: NSColor? = nil, highContrastDark: NSColor? = nil) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua, .accessibilityHighContrastDarkAqua, .accessibilityHighContrastAqua])
+                .map { $0 == .darkAqua || $0 == .accessibilityHighContrastDarkAqua } ?? false
+            let hc = appearance.bestMatch(from: [.accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua, .aqua, .darkAqua])
+                .map { $0 == .accessibilityHighContrastAqua || $0 == .accessibilityHighContrastDarkAqua } ?? false
+            if isDark { return (hc ? highContrastDark : nil) ?? dark }
+            return (hc ? highContrastLight : nil) ?? light
+        })
+    }
+    static func rgb(_ hex: UInt32) -> NSColor {
+        NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
+                blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+    }
+
+    // Accessible foreground accents (≥ 5.4:1 on white in Light Mode, ≥ 7:1 on dark panels in Dark Mode).
+    static let indigo   = dynamic(light: rgb(0x2E4A94), dark: rgb(0x8BA8F0), highContrastLight: rgb(0x1E3573), highContrastDark: rgb(0xA9C0FF))
+    static let marigold = dynamic(light: rgb(0x9A5B00), dark: rgb(0xF4B858), highContrastLight: rgb(0x7A4700), highContrastDark: rgb(0xFFD07A))
+    static let leaf     = dynamic(light: rgb(0x23693F), dark: rgb(0x70CC94), highContrastLight: rgb(0x185230), highContrastDark: rgb(0x8EE4B0))
+    static let brick    = dynamic(light: rgb(0xA63030), dark: rgb(0xEC7D7D), highContrastLight: rgb(0x8A1F1F), highContrastDark: rgb(0xFFA0A0))
+    static let slate    = dynamic(light: rgb(0x3B5B8C), dark: rgb(0x90B0DC), highContrastLight: rgb(0x27426B), highContrastDark: rgb(0xB0CBF2))
+    static let mauve    = dynamic(light: rgb(0x6B4794), dark: rgb(0xBE9EE2), highContrastLight: rgb(0x523278), highContrastDark: rgb(0xD5BDF0))
+    static let whatsapp = dynamic(light: rgb(0x146E46), dark: rgb(0x54CF96), highContrastLight: rgb(0x0D5434), highContrastDark: rgb(0x78E6B2))
+
+    /// The "lightbox" surface behind photos: slightly cooler than the window.
+    static let lightbox = dynamic(light: rgb(0xEEF0F4), dark: rgb(0x16171B))
+    static let panel    = dynamic(light: rgb(0xFFFFFF), dark: rgb(0x1F2025))
+    static let hairline = dynamic(light: NSColor.black.withAlphaComponent(0.11),
+                                  dark: NSColor.white.withAlphaComponent(0.16),
+                                  highContrastLight: NSColor.black.withAlphaComponent(0.28),
+                                  highContrastDark: NSColor.white.withAlphaComponent(0.36))
+
+    // Type
+
+    /// Text size chosen in Settings (or with ⌘+ / ⌘−): every font in the app is multiplied by this.
+    static let textSizes: [(name: String, scale: CGFloat)] = [("Standard", 1.0), ("Large", 1.15), ("Larger", 1.3), ("Largest", 1.5), ("200%", 2.0)]
+    @MainActor static var textSizeIndex: Int { TextScaleStore.shared.index }
+    @MainActor static var scale: CGFloat { TextScaleStore.shared.scale }
+    /// A point size, grown to the chosen text size.
+    @MainActor static func sz(_ s: CGFloat) -> CGFloat { (s * scale).rounded() }
+
+    @MainActor static func caption(_ size: CGFloat, weight: Font.Weight = .semibold) -> Font {
+        .system(size: sz(size), weight: weight, design: .serif)
+    }
+    @MainActor static var label: Font { Font.system(size: sz(11.5), weight: .semibold) }
+    @MainActor static var data: Font { Font.system(size: sz(12)).monospacedDigit() }
+}
+
+extension Verdict {
+    var displayName: String {
+        switch self {
+        case .keep: "Keep"
+        case .review: "Decide Later"
+        case .junk: "Cleanup"
+        case .document: "Document"
+        case .duplicate: "Exact copy"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .keep: Theme.leaf
+        case .review: Theme.marigold
+        case .junk: Theme.brick
+        case .document: Theme.slate
+        case .duplicate: Theme.mauve
+        }
+    }
+
+    /// Solid button fill guaranteed ≥ 4.8:1 contrast against white text in both Light and Dark Mode.
+    var buttonFill: Color {
+        switch self {
+        case .keep: Color(nsColor: Theme.rgb(0x1F6B3E))
+        case .review: Color(nsColor: Theme.rgb(0x945600))
+        case .junk: Color(nsColor: Theme.rgb(0xA42C2C))
+        case .document: Color(nsColor: Theme.rgb(0x365585))
+        case .duplicate: Color(nsColor: Theme.rgb(0x65428C))
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .keep: "checkmark"
+        case .review: "eye"
+        case .junk: "archivebox"
+        case .document: "doc.text"
+        case .duplicate: "square.on.square"
+        }
+    }
+
+    /// Plain-language line shown under the inspector title.
+    var meaning: String {
+        switch self {
+        case .keep: "Worth keeping"
+        case .review: "Needs a look from you"
+        case .junk: "Suggested for cleanup. Check before moving."
+        case .document: "A document to file"
+        case .duplicate: "Exact copy of another file"
+        }
+    }
+    static let sortOrder: [Verdict] = [.keep, .review, .junk, .document, .duplicate]
+}
+
+/// The signature element: one strip showing how the library splits across verdicts.
+/// Each segment is a button that filters the library to that verdict (with ≥ 24pt click target and wrapping legend).
+struct SortingBar: View {
+    @Environment(LibraryStore.self) private var store
+    var height: CGFloat = 8
+    var showLegend = true
+
+    private struct Part: Identifiable {
+        let id: String
+        let label: String
+        let symbol: String
+        let color: Color
+        let count: Int
+        let filter: LibraryFilter
+    }
+
+    private var parts: [Part] {
+        var out = Verdict.sortOrder.map {
+            Part(id: $0.rawValue, label: $0.displayName, symbol: $0.symbol, color: $0.color,
+                 count: store.counts[.verdict($0)] ?? 0, filter: .verdict($0))
+        }
+        out.append(Part(id: "none", label: "No suggestion yet", symbol: "hourglass", color: Color.secondary.opacity(0.45),
+                        count: store.counts[.unanalysed] ?? 0, filter: .unanalysed))
+        return out.filter { $0.count > 0 }
+    }
+
+    var body: some View {
+        let ps = parts
+        let total = max(1, ps.reduce(0) { $0 + $1.count })
+        VStack(alignment: .leading, spacing: 6) {
+            GeometryReader { geo in
+                let usable = geo.size.width - CGFloat(max(0, ps.count - 1)) * 2
+                HStack(spacing: 2) {
+                    ForEach(ps) { p in
+                        segment(p, width: max(6, usable * CGFloat(p.count) / CGFloat(total)))
+                    }
+                }
+            }
+            .frame(height: max(22, height + 10))
+            if showLegend {
+                FlowLayout(spacing: 12) { ForEach(ps) { legend($0) } }
+                    .font(.system(size: Theme.sz(11.5)))
+            }
+        }
+    }
+
+    private func segment(_ p: Part, width: CGFloat) -> some View {
+        let dim = isFiltered && store.filter != p.filter
+        return Button { store.filter = p.filter } label: {
+            Color.clear
+                .frame(width: width, height: max(22, height + 10))
+                .overlay {
+                    RoundedRectangle(cornerRadius: height / 2)
+                        .fill(p.color)
+                        .opacity(dim ? 0.35 : 1)
+                        .frame(height: height)
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("\(p.label): \(p.count.formatted())")
+        .accessibilityLabel("\(p.label), \(p.count) items")
+    }
+
+    private func legend(_ p: Part) -> some View {
+        let active = store.filter == p.filter
+        return Button { store.filter = p.filter } label: {
+            HStack(spacing: 5) {
+                Image(systemName: p.symbol).font(.system(size: Theme.sz(9.5), weight: .bold)).foregroundStyle(p.color)
+                Text(p.label).foregroundStyle(active ? .primary : .secondary).fontWeight(active ? .semibold : .regular)
+                Text(p.count.formatted()).monospacedDigit().foregroundStyle(.primary)
+            }
+            .padding(.vertical, 3)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    private var isFiltered: Bool {
+        switch store.filter { case .verdict, .unanalysed: true; default: false }
+    }
+}
+
+/// Small verdict chip used in the inspector and review screen.
+struct VerdictPill: View {
+    let verdict: Verdict
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: verdict.symbol).font(.system(size: Theme.sz(10), weight: .bold))
+            Text(verdict.displayName)
+        }
+        .font(.system(size: Theme.sz(11.5), weight: .semibold))
+        .foregroundStyle(verdict.color)
+        .padding(.horizontal, 8).padding(.vertical, 3.5)
+        .background(verdict.color.opacity(0.14), in: Capsule())
+    }
+}
+
+struct Tag: View {
+    let text: String
+    var color: Color = .secondary
+    var body: some View {
+        Text(text).font(.system(size: Theme.sz(11.5)))
+            .foregroundStyle(color == .secondary ? Color.primary.opacity(0.85) : color)
+            .padding(.horizontal, 8).padding(.vertical, 3.5)
+            .background((color == .secondary ? Color.primary.opacity(0.07) : color.opacity(0.14)), in: Capsule())
+    }
+}
+
+/// Wrapping layout for tags and legends.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 6
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, lineH: CGFloat = 0, maxX: CGFloat = 0
+        for s in subviews {
+            let sz = s.sizeThatFits(.unspecified)
+            if x > 0, x + sz.width > width { x = 0; y += lineH + spacing; lineH = 0 }
+            x += sz.width + spacing; lineH = max(lineH, sz.height); maxX = max(maxX, x - spacing)
+        }
+        return CGSize(width: min(maxX, width), height: y + lineH)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, lineH: CGFloat = 0
+        for s in subviews {
+            let sz = s.sizeThatFits(.unspecified)
+            if x > bounds.minX, x + sz.width > bounds.maxX { x = bounds.minX; y += lineH + spacing; lineH = 0 }
+            s.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(sz))
+            x += sz.width + spacing; lineH = max(lineH, sz.height)
+        }
+    }
+}
+
+extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
+    /// "Connaught Place, New Delhi, DL, India" → "Connaught Place, New Delhi"
+    var shortPlace: String {
+        let c = components(separatedBy: ", ")
+        return c.count >= 4 ? [c[0], c[c.count - 3]].joined(separator: ", ") : c.prefix(2).joined(separator: ", ")
+    }
+    /// "gemma-4-26b-a4b-it@acct1" → "Gemma 4 26B"
+    var friendlyModel: String {
+        let id = components(separatedBy: "@").first ?? self
+        let names = ["gemini-decision-2": "Gemini Decision 2", "gemini-decision-1": "Gemini Decision 1", "gemma-4-31b-it": "Gemma 4 31B", "gemma-4-26b-a4b-it": "Gemma 4 26B",
+                     "gemini-3.5-flash-lite": "Gemini 3.5 Flash Lite", "gemini-3.1-flash-lite": "Gemini 3.1 Flash Lite",
+                     "gemini-embedding-2": "Gemini Embedding 2"]
+        if let n = names[id] { return n }
+        if let c = ClaudeModels.info(id)?.name { return c }
+        return id
+    }
+}
+
+extension MediaRecord {
+    /// Plain-language explanation of the AI verdict, built from the stored decision probabilities.
+    var verdictExplanation: String? {
+        if !kind.isVisualMedia {
+            var reasons = ai?.decision != nil ? (ai?.verdictReasons ?? []) : (autoReasons ?? [])
+            reasons = reasons.filter { !$0.hasPrefix("“") }
+            guard !reasons.isEmpty else { return nil }
+            let s = reasons.joined(separator: "; ")
+            return s.prefix(1).uppercased() + s.dropFirst() + "."
+        }
+        guard let ai, let d = ai.decision, let keep = d.keep else { return nil }
+        func pct(_ x: Double) -> String { "\(Int((x * 100).rounded()))%" }
+        let camera = heuristics?.cameraOriginal == true
+        let wa = (heuristics?.whatsapp.score ?? 0) >= 0.5
+        let who = (protectedBy ?? []).joined(separator: ", ")
+        if ai.verdictReasons.contains(where: { $0.contains("is protected, so asking") }) {
+            let why = ai.verdictReasons.first ?? ""
+            return "This would be moved to Cleanup (\(why)), but \(who) is protected, so it's your call."
+        }
+        if ai.verdictReasons.contains(where: { $0.hasPrefix("kept because") }) {
+            return "Kept because \(who) is protected, even though it was suggested for cleanup (\(ai.verdictReasons.first ?? ""))."
+        }
+        if ai.verdict == .junk, ai.verdictReasons.first?.hasPrefix("blurry") == true {
+            return "Blurry, and the AI rates the shot poorly. Nobody recognisable is lost."
+        }
+        if ai.verdict == .review, ai.verdictReasons.first == "blurry, but people are in it" {
+            return "Blurry, but there are people in it, so it's your call."
+        }
+        switch ai.verdict {
+        case .document:
+            return "Looks like an important document (\(pct(d.importantDocument ?? 0)))."
+        case .junk:
+            if let a = d.accidental, a >= 0.7 { return "Looks taken by accident (\(pct(a)))." }
+            var s = "Only \(pct(keep)) likely to be worth keeping"
+            if let f = d.forwarded, f >= 0.5 { s += ", and it looks forwarded rather than your own (\(pct(f)))" }
+            return s + (wa ? ". Received on WhatsApp." : ".")
+        case .review:
+            if keep <= 0.3, camera { return "The AI leans towards moving this to Cleanup (\(pct(keep)) worth keeping), but it's an original camera photo with people in it, so it's your call." }
+            if let f = d.forwarded, f >= 0.6 { return "\(pct(keep)) worth keeping, but it also looks forwarded (\(pct(f))). Worth a quick look." }
+            return "The AI isn't sure: \(pct(keep)) likely to be worth keeping."
+        case .keep:
+            var s = "The AI is \(pct(keep)) sure this is worth keeping"
+            if camera { s += ". An original camera photo" }
+            else if wa { s += ". Received on WhatsApp" }
+            return s + "."
+        default:
+            return nil
+        }
+    }
+}
+
+/// Applies the chosen text size to a whole window or sheet without destroying view state.
+struct TextSizeRoot: ViewModifier {
+    private var textScale = TextScaleStore.shared
+    func body(content: Content) -> some View {
+        content
+            .font(.system(size: Theme.sz(13)))
+            .controlSize(textScale.index >= 2 ? .large : .regular)
+    }
+}
+
+extension View {
+    func textSizeRoot() -> some View { modifier(TextSizeRoot()) }
+
+    /// macOS's native buttons keep their size whatever text size is chosen. Above Standard this swaps in a
+    /// drawn style that grows with the text; at Standard it keeps the native look.
+    func scaledButton(_ size: CGFloat = 13, weight: Font.Weight = .medium, prominent: Bool = false) -> some View {
+        modifier(ScaledButton(size: size, weight: weight, prominent: prominent))
+    }
+}
+
+struct ScaledButton: ViewModifier {
+    let size: CGFloat
+    let weight: Font.Weight
+    let prominent: Bool
+    private var textScale = TextScaleStore.shared
+    init(size: CGFloat, weight: Font.Weight, prominent: Bool) { self.size = size; self.weight = weight; self.prominent = prominent }
+    func body(content: Content) -> some View {
+        if textScale.scale > 1 {
+            content.buttonStyle(ScaledButtonStyle(prominent: prominent,
+                                                  font: .system(size: (size * textScale.scale).rounded(), weight: weight)))
+        } else if prominent {
+            content.buttonStyle(.borderedProminent)
+        } else {
+            content.buttonStyle(.bordered)
+        }
+    }
+}
+
+/// A plain drawn button used above Standard text size: unlike the native bordered styles it takes the scaled font.
+struct ScaledButtonStyle: ButtonStyle {
+    let prominent: Bool
+    let font: Font
+    func makeBody(configuration: Configuration) -> some View { ScaledButtonBody(configuration: configuration, prominent: prominent, font: font) }
+
+    struct ScaledButtonBody: View {
+        let configuration: ButtonStyleConfiguration
+        let prominent: Bool
+        let font: Font
+        @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.colorScheme) private var scheme
+        var body: some View {
+            configuration.label
+                .font(font)
+                .foregroundStyle(prominent ? (scheme == .dark ? Color.black : Color.white) : Color.primary)
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 8).fill(prominent ? Theme.indigo : Color.primary.opacity(0.1)))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairline))
+                .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.45)
+                .contentShape(RoundedRectangle(cornerRadius: 8))
+        }
+    }
+}
+
+@MainActor
+enum TextSize {
+    static func change(by d: Int) {
+        TextScaleStore.shared.index = min(max(TextScaleStore.shared.index + d, 0), Theme.textSizes.count - 1)
+    }
+    static func reset() { TextScaleStore.shared.index = 0 }
+}
+
+extension Int {
+    var fileCountText: String { self == 1 ? "1 file" : "\(formatted()) files" }
+}
+
+enum VoiceOver {
+    @MainActor static func announce(_ message: String) {
+        guard !message.isEmpty else { return }
+        NSAccessibility.post(
+            element: NSApp as Any,
+            notification: .announcementRequested,
+            userInfo: [
+                .announcement: message,
+                .priority: NSAccessibilityPriorityLevel.medium.rawValue
+            ]
+        )
+    }
+}

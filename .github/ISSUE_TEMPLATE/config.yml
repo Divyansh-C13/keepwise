@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and ideas
+    url: https://github.com/Divyansh-C13/keepwise/discussions
+    about: Ask questions and share ideas in Discussions.
+  - name: Report a security problem
+    url: https://github.com/Divyansh-C13/keepwise/security/advisories/new
+    about: Please report security problems privately.

@@ -1,0 +1,125 @@
+import SwiftUI
+import AppKit
+import KeepwiseCore
+
+@main
+struct KeepwiseApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
+    @State private var store = LibraryStore()
+    @State private var jobs = JobRunner()
+    @State private var work = BackgroundWork()
+
+    init() { Self.carryOverSettings() }
+
+    /// Settings saved by the app before it was renamed (bundle id com.divyansh.photosense) are copied over once.
+    static func carryOverSettings() {
+        let d = UserDefaults.standard
+        guard !d.bool(forKey: "carriedOverLegacySettings") else { return }
+        if let old = d.persistentDomain(forName: Keepwise.Legacy.bundleID) {
+            for (k, v) in old where d.object(forKey: k) == nil { d.set(v, forKey: k) }
+        }
+        d.set(true, forKey: "carriedOverLegacySettings")
+    }
+
+    var body: some Scene {
+        WindowGroup("Keepwise") {
+            ContentView()
+                .environment(store)
+                .environment(jobs)
+                .environment(work)
+                .frame(minWidth: 820, minHeight: 560)
+                .textSizeRoot()
+                .welcomeGuide()
+                .shortcutGuide()
+        }
+        .defaultSize(width: 1240, height: 780)
+        .windowToolbarStyle(.unified)
+        .commands {
+            CommandGroup(after: .newItem) {
+                Button("Add Folder…") { NotificationCenter.default.post(name: .scanFolder, object: nil) }
+                    .keyboardShortcut("o")
+                    .disabled(jobs.running)
+                Button("Check All Ticked Folders with AI…") { jobs.analyze(store: store, whole: true) }
+                    .keyboardShortcut("r", modifiers: [.command, .shift])
+                    .disabled(jobs.running || store.config.localOnly)
+                Divider()
+                Button("Export List as Spreadsheet (CSV)…") { NotificationCenter.default.post(name: .exportCSV, object: nil) }
+                    .keyboardShortcut("e")
+                    .disabled(store.filter == .overview || store.filter == .peopleMap || store.items.isEmpty)
+                Button(store.selection.isEmpty ? "Move Current List to Cleanup Folder…" : "Move \(store.selection.count.fileCountText) to Cleanup Folder…") { NotificationCenter.default.post(name: .moveList, object: nil) }
+                    .disabled(jobs.running || store.filter == .overview || store.filter == .peopleMap || (store.selection.isEmpty && store.items.isEmpty))
+            }
+            CommandGroup(after: .sidebar) {
+                Button("Show or Hide Details Panel") { NotificationCenter.default.post(name: .toggleInspector, object: nil) }
+                    .keyboardShortcut("i", modifiers: [.command, .option])
+                Divider()
+                Button("Bigger Text") { TextSize.change(by: 1) }.keyboardShortcut("+", modifiers: .command)
+                Button("Smaller Text") { TextSize.change(by: -1) }.keyboardShortcut("-", modifiers: .command)
+                Button("Standard Text Size") { TextSize.reset() }.keyboardShortcut("0", modifiers: .command)
+            }
+            CommandGroup(replacing: .help) {
+                Button("Keyboard Shortcuts") { NotificationCenter.default.post(name: .shortcutGuide, object: nil) }
+                    .keyboardShortcut("/", modifiers: [.command, .shift])
+                Button("Practice Review") { NotificationCenter.default.post(name: .practiceReview, object: nil) }
+                Button("Welcome Guide") { NotificationCenter.default.post(name: .showWelcome, object: nil) }
+            }
+            CommandMenu("Choice") {
+                Button("Keep") { store.setVerdict(.keep, for: store.selection) }.keyboardShortcut("k", modifiers: .command)
+                    .disabled(store.selection.isEmpty || store.reviewOpen)
+                Button("Mark for Cleanup") { store.setVerdict(.junk, for: store.selection) }.keyboardShortcut("j", modifiers: .command)
+                    .disabled(store.selection.isEmpty || store.reviewOpen)
+                Button("Decide Later") { store.setVerdict(.review, for: store.selection) }.keyboardShortcut("u", modifiers: .command)
+                    .disabled(store.selection.isEmpty || store.reviewOpen)
+                Button("Document") { store.setVerdict(.document, for: store.selection) }.keyboardShortcut("d", modifiers: [.command, .shift])
+                    .disabled(store.selection.isEmpty || store.reviewOpen)
+                Divider()
+                Button("Clear My Choice") { store.setVerdict(nil, for: store.selection) }
+                    .disabled(store.selection.isEmpty || store.reviewOpen)
+            }
+        }
+
+        Window("Activity & Recovery", id: "activity") {
+            ActivityView().environment(store).environment(jobs).environment(work).frame(minWidth: 720, minHeight: 500).textSizeRoot()
+        }
+
+        Settings {
+            SettingsView().environment(store).frame(minWidth: 660, idealWidth: 700, minHeight: 540, idealHeight: 600).textSizeRoot()
+        }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    @MainActor static weak var activeJobs: JobRunner?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    @MainActor func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let jobs = Self.activeJobs, jobs.running else { return .terminateNow }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Keepwise is still working"
+        alert.informativeText = "“\(jobs.title)” is still running. Stopping now may leave an external move or check unfinished."
+        alert.addButton(withTitle: "Keep Working")
+        alert.addButton(withTitle: "Stop and Quit")
+        if alert.runModal() == .alertSecondButtonReturn {
+            jobs.cancel()
+            return .terminateNow
+        }
+        return .terminateCancel
+    }
+}
+
+extension Notification.Name {
+    static let practiceReview = Notification.Name("Keepwise.practiceReview")
+    static let shortcutGuide = Notification.Name("Keepwise.shortcutGuide")
+    static let scanFolder = Notification.Name("Keepwise.scanFolder")
+    /// A photo was clicked: bring the details panel back if it was hidden.
+    static let showDetails = Notification.Name("Keepwise.showDetails")
+    static let showWelcome = Notification.Name("Keepwise.showWelcome")
+    static let toggleInspector = Notification.Name("Keepwise.toggleInspector")
+    static let exportCSV = Notification.Name("Keepwise.exportCSV")
+    static let moveList = Notification.Name("Keepwise.moveList")
+}

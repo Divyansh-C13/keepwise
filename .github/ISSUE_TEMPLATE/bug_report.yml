@@ -1,0 +1,65 @@
+name: Bug report
+description: Something in Keepwise doesn't work as expected
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! **Please don't attach personal photos, documents or your library file.** Describe the file instead (type, size, where it came from).
+        Security problems: please report them privately instead, see SECURITY.md.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Add a folder with …
+        2. Click …
+        3. See …
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where?
+      options:
+        - App
+        - Command line (keepwise)
+        - MCP server (keepwise-mcp)
+        - Build / install
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Keepwise version or commit
+      placeholder: e.g. 0.1.0 or a1b2c3d
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version and Mac
+      placeholder: e.g. macOS 26.1, MacBook Air M2
+    validations:
+      required: true
+  - type: dropdown
+    id: ai
+    attributes:
+      label: AI service in use
+      options:
+        - None / Local Only
+        - Google Gemini
+        - Anthropic Claude
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error messages or logs
+      description: Paste any error text. Remove names, paths or anything private first.
+      render: text

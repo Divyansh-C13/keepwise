@@ -1,0 +1,8 @@
+{
+  "_source": "GET v1beta/models, 2026-12-04",
+  "decision":    {"id": "gemini-decision-1",      "method": "createDecision"},
+  "describe":    [{"id": "gemma-4-31b-it", "method": "generateContent"}, {"id": "gemma-4-26b-a4b-it", "method": "generateContent"}],
+  "hard_cases":  [{"id": "gemini-3.5-flash-lite"}, {"id": "gemini-3.1-flash-lite"}],
+  "best":        [{"id": "gemini-3.8-flash"}, {"id": "gemini-3.6-flash"}, {"id": "gemini-4-hydrogen"}],
+  "embedding":   {"id": "gemini-embedding-2",     "method": "embedContent"}
+}

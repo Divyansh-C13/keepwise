@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# CodeRabbit review settings. Free for public repos; install the CodeRabbit GitHub App to turn it on.
+language: en-US
+tone_instructions: "Be concise and plain-spoken. Focus on bugs, data safety and privacy, not style."
+reviews:
+  profile: chill
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  auto_review:
+    enabled: true
+    drafts: false
+  path_filters:
+    - "!**/*.mlpackage/**"
+    - "!models/**"
+  path_instructions:
+    - path: "Sources/**/*.swift"
+      instructions: |
+        Keepwise handles people's irreplaceable photos and documents. Flag any change that:
+        - deletes or modifies a user's original file, or moves files without writing an undo log first;
+        - could send file contents, names, paths, faces, GPS or extracted text to a cloud service while
+          Local Only is on, or for a file the privacy rules mark as private;
+        - logs, prints, writes to disk or passes an API key in process arguments (keys live only in the Keychain);
+        - writes to the library while the MCP server runs with --read-only, or skips the preview/confirm token step;
+        - breaks compatibility with existing PhotoSense libraries, Keychain entries or .photosense markers.
+    - path: "Sources/KeepwiseApp/**"
+      instructions: "The app is meant for non-technical and older users: prefer plain wording and labelled buttons."
+    - path: "Tests/**"
+      instructions: "Tests must use temporary folders and libraries, never real user paths or personal data."

@@ -1,0 +1,27 @@
+.build/
+testset/
+.takeout_index.json
+.random_list.txt
+.zips.txt
+.serve.log
+*.sqlite
+build/
+bin/
+models/
+tools/.venv/
+
+# personal / machine-local
+config/accounts.json
+snapshots/
+__pycache__/
+*.pyc
+.DS_Store
+*.sqlite-wal
+*.sqlite-shm
+logs/
+
+# Xcode / SwiftPM
+.swiftpm/
+xcuserdata/
+DerivedData/
+*.xcuserstate

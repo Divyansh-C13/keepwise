@@ -1,0 +1,6 @@
+{
+  "_note": "Copy to accounts.json (not committed). One Gemini API key per Google account, each in its own Cloud project. Keys live in macOS Keychain, service 'Keepwise.gemini', account = id below — add them with scripts/add-gemini-key.sh.",
+  "accounts": [
+    {"id": "acct1", "google_account": "you@example.com", "project_name": "Keepwise", "project_id": "your-project-id", "tier": "free", "created": "YYYY-MM-DD"}
+  ]
+}

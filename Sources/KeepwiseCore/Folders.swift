@@ -1,0 +1,263 @@
+import Foundation
+
+/// Folder-by-folder review: which folders you've been through, and a folder "scope" that narrows what you see.
+///
+/// Marking a folder reviewed records it and every subfolder that has files, so a parent is reviewed exactly when
+/// all of its subfolders are. Files scanned into a folder after you reviewed it show up as "new since review".
+public struct FolderReview: Sendable, Equatable {
+    public var path: String
+    public var reviewedAt: String
+    public var files: Int
+}
+
+/// Per-folder numbers (direct files only; the UI adds them up the tree).
+public struct FolderStat: Sendable, Equatable {
+    public var path: String
+    public var files: Int
+    public var bytes: Int64
+    /// Still to decide: review or junk or copy, not yet decided by you, still in place.
+    public var toDecide: Int
+    /// Scanned after this folder was marked reviewed.
+    public var newSinceReview: Int
+}
+
+public enum FolderScope {
+    public static func fresh(_ alias: String) -> String {
+        let m = alias + "."
+        return """
+        \(m)missing IS NULL AND \(m)moved_to IS NULL AND
+        COALESCE(\(m)first_seen, CAST(strftime('%s',\(m)scanned_at) AS REAL)) >
+        (SELECT COALESCE(review_time, CAST(strftime('%s',reviewed_at) AS REAL))
+         FROM folder_reviews WHERE path=\(m)folder)
+        """
+    }
+
+    /// SQL condition for "this folder and everything under it" using indexable range bounds ('/' < '0' in ASCII).
+    public static func condition(_ folder: String, column: String = "folder") -> (String, [Any?]) {
+        let f = folder.hasSuffix("/") && folder.count > 1 ? String(folder.dropLast()) : folder
+        if f == "/" { return ("(\(column) >= '/' AND \(column) < '0')", []) }
+        return ("(\(column) = ? OR (\(column) >= ? AND \(column) < ?))", [f, f + "/", f + "0"])
+    }
+
+    /// Same, with the folder written into the SQL (for a view, which can't take parameters).
+    public static func literalCondition(_ folder: String, column: String = "folder") -> String {
+        let f = folder.hasSuffix("/") && folder.count > 1 ? String(folder.dropLast()) : folder
+        if f == "/" { return "(\(column) >= '/' AND \(column) < '0')" }
+        func q(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "''") + "'" }
+        let lo = q(f + "/"), hi = q(f + "0"), eq = q(f)
+        return "(\(column) = \(eq) OR (\(column) >= \(lo) AND \(column) < \(hi)))"
+    }
+
+    /// The app's view: inside `folder` (nil = everywhere) and not inside any of `hiding`. Nil when nothing narrows it.
+    public static func literalCondition(folder: String?, hiding: [String]) -> String? {
+        var parts: [String] = []
+        if let folder { parts.append(literalCondition(folder)) }
+        if !hiding.isEmpty { parts.append("NOT (" + hiding.map { literalCondition($0) }.joined(separator: " OR ") + ")") }
+        return parts.isEmpty ? nil : parts.joined(separator: " AND ")
+    }
+
+    public static func isInside(_ folder: String, _ root: String) -> Bool {
+        let f = folder.hasSuffix("/") && folder.count > 1 ? String(folder.dropLast()) : folder
+        let r = root.hasSuffix("/") && root.count > 1 ? String(root.dropLast()) : root
+        if r == "/" { return f.hasPrefix("/") }
+        return f == r || f.hasPrefix(r + "/")
+    }
+}
+
+extension Database {
+    public func folderReviews() throws -> [String: FolderReview] {
+        var out: [String: FolderReview] = [:]
+        for r in try query("SELECT path, reviewed_at, files FROM folder_reviews") {
+            guard let p = r["path"] as? String else { continue }
+            out[p] = FolderReview(path: p, reviewedAt: r["reviewed_at"] as? String ?? "", files: Int(r["files"] as? Int64 ?? 0))
+        }
+        return out
+    }
+
+    /// Per-folder counts for the folder tree (always active in-place files across the whole library).
+    public func folderStats(table: String = "main.media") throws -> [FolderStat] {
+        try query("""
+            SELECT m.folder AS path, COUNT(*) AS n, SUM(m.size_bytes) AS b,
+                   SUM(m.verdict IN ('review','junk','duplicate') AND m.user_verdict IS NULL) AS todo,
+                   SUM(CASE WHEN r.path IS NOT NULL
+                            AND COALESCE(m.first_seen, CAST(strftime('%s',m.scanned_at) AS REAL))
+                              > COALESCE(r.review_time, CAST(strftime('%s',r.reviewed_at) AS REAL))
+                       THEN 1 ELSE 0 END) AS fresh
+            FROM \(table) m LEFT JOIN main.folder_reviews r ON r.path = m.folder
+            WHERE m.folder IS NOT NULL AND (m.missing IS NULL OR m.missing = 0) AND m.moved_to IS NULL
+            GROUP BY m.folder ORDER BY m.folder
+            """).compactMap { r in
+            guard let p = r["path"] as? String else { return nil }
+            return FolderStat(path: p, files: Int(r["n"] as? Int64 ?? 0), bytes: r["b"] as? Int64 ?? 0,
+                              toDecide: Int(r["todo"] as? Int64 ?? 0), newSinceReview: Int(r["fresh"] as? Int64 ?? 0))
+        }
+    }
+
+    /// Marks `folder` and every subfolder with files as reviewed now. Returns how many folders were marked.
+    @discardableResult
+    public func markFolderReviewed(_ folder: String, hiding: [String] = []) throws -> Int {
+        guard let c = FolderScope.literalCondition(folder: folder, hiding: hiding) else { return 0 }
+        let time = Date()
+        let now = ISO8601DateFormatter().string(from: time)
+        let rows = try query("SELECT folder, COUNT(*) n FROM main.media WHERE \(c) AND (missing IS NULL OR missing=0) AND moved_to IS NULL GROUP BY folder")
+        try transaction {
+            for r in rows {
+                guard let p = r["folder"] as? String else { continue }
+                try run("INSERT OR REPLACE INTO folder_reviews(path, reviewed_at, files, review_time) VALUES(?,?,?,?)", [p, now, r["n"] as? Int64 ?? 0, time.timeIntervalSince1970])
+            }
+        }
+        return rows.count
+    }
+
+    /// Un-marks `folder`, its subfolders, and the folders above it (they're no longer fully reviewed).
+    public func unmarkFolderReviewed(_ folder: String) throws {
+        let (c, a) = FolderScope.condition(folder, column: "path")
+        try transaction {
+            try run("DELETE FROM folder_reviews WHERE \(c)", a)
+            var up = (folder as NSString).deletingLastPathComponent
+            while up.count > 1 {
+                try run("DELETE FROM folder_reviews WHERE path=?", [up])
+                up = (up as NSString).deletingLastPathComponent
+            }
+        }
+    }
+}
+
+/// The folder tick boxes in the sidebar. Only unticked folders are stored, so everything starts ticked and folders
+/// added later are ticked without doing anything. Drives that aren't plugged in count as unticked until they come
+/// back, unless you tick one to look at what it had.
+public struct FolderSelection: Codable, Equatable, Sendable {
+    public enum State: Sendable { case on, off, mixed }
+    /// Folders you unticked (with everything inside them).
+    public var hidden: Set<String> = []
+    /// Offline drives you ticked anyway. Forgotten once the drive is back, so it hides again next time it's unplugged.
+    public var shownOffline: Set<String> = []
+    public init() {}
+
+    /// Everything that's unticked right now, without folders already inside another one.
+    func hiders(offline: Set<String>) -> [String] {
+        let all = hidden.union(offline.subtracting(shownOffline))
+        return all.filter { p in !all.contains { $0 != p && FolderScope.isInside(p, $0) } }.sorted()
+    }
+
+    /// Unticked folders to leave out of the view. With "show only this folder", ticks above it don't count, but
+    /// folders unticked inside it stay hidden.
+    public func hiddenFolders(offline: Set<String>, within scope: String? = nil) -> [String] {
+        let h = hiders(offline: offline)
+        guard let scope else { return h }
+        return h.filter { $0 != scope && FolderScope.isInside($0, scope) }
+    }
+
+    public func state(_ path: String, offline: Set<String>) -> State {
+        let h = hiders(offline: offline)
+        if h.contains(where: { FolderScope.isInside(path, $0) }) { return .off }
+        if h.contains(where: { FolderScope.isInside($0, path) }) { return .mixed }
+        return .on
+    }
+
+    /// Clicking a tick box: a ticked or partly ticked folder becomes unticked; an unticked one comes back, and if it
+    /// was hidden by a folder above it, only it returns (its neighbours stay unticked).
+    public mutating func toggle(_ path: String, offline: Set<String>, children: (String) -> [String]) {
+        if state(path, offline: offline) != .off {
+            hidden = hidden.filter { !FolderScope.isInside($0, path) }
+            shownOffline = shownOffline.filter { !FolderScope.isInside($0, path) }
+            hidden.insert(path)
+            return
+        }
+        hidden = hidden.filter { !FolderScope.isInside($0, path) }
+        var guardCount = 0
+        while state(path, offline: offline) == .off, guardCount < 64,
+              let above = hiders(offline: offline).first(where: { FolderScope.isInside(path, $0) }) {
+            guardCount += 1
+            hidden.remove(above)
+            if offline.contains(above) { shownOffline.insert(above) }
+            var node = above
+            while node != path, let next = children(node).first(where: { FolderScope.isInside(path, $0) }) {
+                for c in children(node) where c != next { hidden.insert(c) }
+                node = next
+            }
+        }
+    }
+
+    /// Drops "show anyway" choices for drives that are back.
+    public mutating func prune(offline: Set<String>) { shownOffline.formIntersection(offline) }
+
+    public mutating func showAll(offline: Set<String>) {
+        hidden = []
+        shownOffline.formUnion(offline)
+    }
+}
+
+extension Database {
+    /// Files in the library under `folder`, and how many of them Keepwise moved aside there.
+    public func libraryFiles(in folder: String) throws -> (files: Int, movedAside: Int) {
+        let (c, a) = FolderScope.condition(folder)
+        let r = try query("SELECT SUM(moved_to IS NULL) AS n, SUM(moved_to IS NOT NULL) AS m FROM main.media WHERE \(c)", a).first
+        return (Int(r?["n"] as? Int64 ?? 0), Int(r?["m"] as? Int64 ?? 0))
+    }
+
+    /// Takes a folder out of the library: its files leave every list. Files on disk are not touched. Everything you
+    /// and the AI said about them is kept (AI results by content; your choices, note, tags and first-seen time by
+    /// content and name; reviewed marks, history and folder rules by path), so adding the folder again brings it all
+    /// back. Files Keepwise moved aside stay listed, so you can still put them back.
+    @discardableResult
+    public func removeFromLibrary(_ folder: String) throws -> (removed: Int, keptMovedAside: Int) {
+        let f = folder.count > 1 && folder.hasSuffix("/") ? String(folder.dropLast()) : folder
+        let (c, a) = FolderScope.condition(f)
+        let rows = try query("SELECT rowid, record, first_seen FROM main.media WHERE \(c) AND moved_to IS NULL", a)
+        let kept = try libraryFiles(in: f).movedAside
+        let now = Date().timeIntervalSince1970
+        try transaction {
+            for row in rows {
+                guard let rowid = row["rowid"] as? Int64, let json = row["record"] as? String,
+                      let r = try? Database.decoder.decode(MediaRecord.self, from: Data(json.utf8)) else { continue }
+                if Self.isContentID(r.sha256) {
+                    let choices = RemovedChoices(r)
+                    let text = String(data: try Database.encoder.encode(choices), encoding: .utf8) ?? "{}"
+                    try run("INSERT OR REPLACE INTO removed_choices(content_id, filename, choices, first_seen, removed_at) VALUES(?,?,?,?,?)",
+                            [r.sha256, r.filename, text, row["first_seen"] as? Double, now])
+                }
+                try run("DELETE FROM media_fts WHERE rowid=?", [rowid])
+                try run("DELETE FROM media WHERE rowid=?", [rowid])
+            }
+        }
+        return (rows.count, kept)
+    }
+
+    /// Your choices for a file taken out with Remove from Library, if this content came back under the same name.
+    /// Handed out once.
+    func takeRemovedChoices(contentID: String, filename: String) throws -> (RemovedChoices, Date?)? {
+        guard Self.isContentID(contentID),
+              let row = try query("SELECT choices, first_seen FROM removed_choices WHERE content_id=? AND filename=?",
+                                  [contentID, filename]).first,
+              let text = row["choices"] as? String,
+              let choices = try? Database.decoder.decode(RemovedChoices.self, from: Data(text.utf8)) else { return nil }
+        try run("DELETE FROM removed_choices WHERE content_id=? AND filename=?", [contentID, filename])
+        return (choices, (row["first_seen"] as? Double).map(Date.init(timeIntervalSince1970:)))
+    }
+}
+
+/// What you said about a file, kept when its folder is taken out of the library.
+struct RemovedChoices: Codable {
+    var userVerdict: Verdict?
+    var userNote: String?
+    var userTags: [String]?
+    var userPeople: [String]?
+    var rejectedPeople: [String]?
+    var protectedBy: [String]?
+
+    init(_ r: MediaRecord) {
+        userVerdict = r.userVerdict; userNote = r.userNote; userTags = r.userTags
+        userPeople = r.userPeople; rejectedPeople = r.rejectedPeople; protectedBy = r.protectedBy
+    }
+
+    var hasAny: Bool {
+        userVerdict != nil || userNote != nil || !(userTags ?? []).isEmpty || !(userPeople ?? []).isEmpty
+            || !(rejectedPeople ?? []).isEmpty || !(protectedBy ?? []).isEmpty
+    }
+
+    func apply(to r: inout MediaRecord) {
+        r.userVerdict = userVerdict; r.userNote = userNote; r.userTags = userTags
+        r.userPeople = userPeople; r.rejectedPeople = rejectedPeople; r.protectedBy = protectedBy
+    }
+}

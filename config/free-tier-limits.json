@@ -1,0 +1,26 @@
+{
+  "_source": "AI Studio > Rate Limit, All models, free tier, read 2026-12-04",
+  "_note": "Limits are per Cloud project. 0 = not available on free tier.",
+  "models": {
+    "Gemini Decision 1":       {"category": "Decisions API",  "rpm": 200, "tpm": 50000,  "rpd": 10000},
+    "Gemma 4 31B":             {"category": "Other",          "rpm": 30,  "tpm": 16000,  "rpd": 14400},
+    "Gemma 4 26B":             {"category": "Other",          "rpm": 30,  "tpm": 16000,  "rpd": 14400},
+    "Gemini 3.5 Flash Lite":   {"category": "Text-out",       "rpm": 15,  "tpm": 250000, "rpd": 500},
+    "Gemini 3.1 Flash Lite":   {"category": "Text-out",       "rpm": 15,  "tpm": 250000, "rpd": 500},
+    "Gemini 2.5 Flash Lite":   {"category": "Text-out",       "rpm": 10,  "tpm": 250000, "rpd": 20},
+    "Gemini 4 Hydrogen":       {"category": "Text-out",       "rpm": 5,   "tpm": 250000, "rpd": 20},
+    "Gemini 3.8 Flash":        {"category": "Text-out",       "rpm": 5,   "tpm": 250000, "rpd": 20},
+    "Gemini 3.6 Flash":        {"category": "Text-out",       "rpm": 5,   "tpm": 250000, "rpd": 20},
+    "Gemini 3 Flash":          {"category": "Text-out",       "rpm": 5,   "tpm": 250000, "rpd": 20},
+    "Gemini Robotics ER 2 Preview": {"category": "Other",     "rpm": 5,   "tpm": 250000, "rpd": 20},
+    "Gemini Embedding 2":      {"category": "Other",          "rpm": 100, "tpm": 30000,  "rpd": 1000},
+    "Gemini Embedding 1":      {"category": "Other",          "rpm": 100, "tpm": 30000,  "rpd": 1000},
+    "Gemini 4 Live":           {"category": "Live API",       "rpm": "unlimited", "tpm": 65000, "rpd": "unlimited"},
+    "Gemini 3.8 Live":         {"category": "Live API",       "rpm": "unlimited", "tpm": 65000, "rpd": "unlimited"},
+    "Gemini 3 Flash Live":     {"category": "Live API",       "rpm": "unlimited", "tpm": 65000, "rpd": "unlimited"},
+    "Gemini 2.5 Flash Native Audio Dialog": {"category": "Live API", "rpm": "unlimited", "tpm": 1000000, "rpd": "unlimited"},
+    "Antigravity":             {"category": "Agents",         "rpm": 60,  "tpm": 100000, "rpd": 100}
+  },
+  "unavailable_on_free_tier": ["Gemini 3.1 Pro", "Gemini 4 Neon", "Gemini 4 Carbon", "Gemini 4 Argon", "Gemini 2 Flash", "Gemini 2 Flash Lite", "image generation models", "Deep Research"],
+  "search_grounding_rpd": {"Gemini 2/2.5/default": 1500, "Gemini 3 and newer": 0}
+}
