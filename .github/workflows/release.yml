@@ -1,0 +1,47 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Version from tag
+        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - name: Regression checks
+        run: swift run KeepwiseTests
+      - name: Build Keepwise.zip (universal, ad-hoc signed)
+        run: ./scripts/build-release.sh "$VERSION"
+      - name: Release notes
+        run: |
+          awk -v v="$VERSION" '
+            $0 ~ "^## \\[" v "\\]" {on=1; next}
+            on && /^## \[/ {exit}
+            on && /^\[.*\]: / {exit}
+            on {print}
+          ' CHANGELOG.md > notes.md
+          cat >> notes.md <<NOTES
+
+          ## Install
+
+          1. Download **Keepwise.zip** below, double-click it and drag **Keepwise** to Applications.
+          2. The first time you open it, macOS says it could not verify the app (it is not signed with a paid Apple developer certificate). Click **Done**, then go to **System Settings → Privacy & Security** and click **Open Anyway**. Only needed once.
+
+          Requires macOS 15 or later (Apple Silicon or Intel).
+
+          SHA-256: \`$(cut -d' ' -f1 dist/Keepwise.zip.sha256)\`
+          NOTES
+          cat notes.md
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/Keepwise.zip dist/Keepwise.zip.sha256 \
+            --title "Keepwise $VERSION" --notes-file notes.md --verify-tag

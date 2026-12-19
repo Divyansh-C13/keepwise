@@ -7,57 +7,8 @@ ROOT=$PWD
 swift build -c release
 BIN=$ROOT/.build/release
 APP=$ROOT/build/Keepwise.app
-rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-rm -f "$APP/Contents/MacOS/KeepwiseApp" && cp "$BIN/KeepwiseApp" "$APP/Contents/MacOS/KeepwiseApp"
-mkdir -p "$APP/Contents/Helpers" && rm -f "$APP/Contents/Helpers/keepwise" "$APP/Contents/Helpers/keepwise-mcp" && cp "$BIN/keepwise" "$BIN/keepwise-mcp" "$APP/Contents/Helpers/"
-
-# Icon
-ICON_DIR=$ROOT/build/icon.iconset
-if [[ ! -f $ROOT/build/AppIcon.icns ]]; then
-  mkdir -p "$ICON_DIR"
-  swift scripts/make-icon.swift "$ROOT/build/icon-1024.png"
-  for s in 16 32 128 256 512; do
-    sips -z $s $s "$ROOT/build/icon-1024.png" --out "$ICON_DIR/icon_${s}x${s}.png" >/dev/null
-    sips -z $((s*2)) $((s*2)) "$ROOT/build/icon-1024.png" --out "$ICON_DIR/icon_${s}x${s}@2x.png" >/dev/null
-  done
-  iconutil -c icns "$ICON_DIR" -o "$ROOT/build/AppIcon.icns"
-fi
-cp "$ROOT/build/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
-
-cat > "$APP/Contents/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>CFBundleName</key><string>Keepwise</string>
-  <key>CFBundleDisplayName</key><string>Keepwise</string>
-  <key>CFBundleIdentifier</key><string>io.github.divyansh-c13.keepwise</string>
-  <key>CFBundleExecutable</key><string>KeepwiseApp</string>
-  <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.0</string>
-  <key>CFBundleVersion</key><string>$(date +%Y%m%d%H%M)</string>
-  <key>LSMinimumSystemVersion</key><string>15.0</string>
-  <key>LSApplicationCategoryType</key><string>public.app-category.photography</string>
-  <key>NSHighResolutionCapable</key><true/>
-  <key>NSPrincipalClass</key><string>NSApplication</string>
-  <key>NSLocationUsageDescription</key><string>Keepwise turns photo GPS coordinates into place names.</string>
-  <key>NSDesktopFolderUsageDescription</key><string>Keepwise reads folders you choose on your Desktop to organise photos and files.</string>
-  <key>NSDocumentsFolderUsageDescription</key><string>Keepwise reads folders you choose in Documents to organise photos and files.</string>
-  <key>NSDownloadsFolderUsageDescription</key><string>Keepwise reads folders you choose in Downloads to help clear screenshots, copies and old files.</string>
-  <key>NSRemovableVolumesUsageDescription</key><string>Keepwise reads external drives you choose to scan, reconnect, or set aside files safely.</string>
-  <key>NSNetworkVolumesUsageDescription</key><string>Keepwise reads network folders you choose to organise your library.</string>
-  <key>NSPhotoLibraryUsageDescription</key><string>Keepwise reads photo folders you choose so you can review and organise your library.</string>
-</dict></plist>
-PLIST
-
-# Bundle on-device face-recognition models inside Keepwise.app so the app is self-contained.
-mkdir -p "$APP/Contents/Resources/models"
-for m in "$ROOT"/models/*.mlpackage(N) "$ROOT"/models/*.mlmodelc(N); do
-  [ -e "$m" ] || continue
-  cp -R "$m" "$APP/Contents/Resources/models/"
-done
-
-codesign --force --deep --sign - "$APP"
+# Your own copy includes any face models you converted into ./models (never published).
+"$ROOT/scripts/make-app-bundle.sh" "$BIN" "$APP" "$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//' || echo 0.0.0)-local" --with-models
 mkdir -p ~/Applications
 rm -rf ~/Applications/Keepwise.app && cp -R "$APP" ~/Applications/
 # Replace, never overwrite in place: macOS caches a binary's code signature by file, and a new binary

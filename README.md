@@ -7,6 +7,16 @@
 ![macOS 15+](https://img.shields.io/badge/macOS-15%2B-black)
 ![Swift 6](https://img.shields.io/badge/Swift-6-orange)
 
+<p align="center">
+  <a href="https://github.com/Divyansh-C13/keepwise/releases/latest/download/Keepwise.zip"><img src="https://img.shields.io/badge/Download%20for%20macOS-Keepwise.zip-2f6feb?style=for-the-badge&logo=apple&logoColor=white" alt="Download Keepwise for macOS"></a>
+  <br>
+  <sub>Free · macOS 15 or later · Apple Silicon and Intel · <a href="#install">first-open steps</a></sub>
+</p>
+
+<p align="center">
+  <img src="docs/images/walkthrough.gif" width="900" alt="Keepwise walkthrough: cleanup suggestions, folder review, reasons for each suggestion, exact copies, documents and leftover downloads">
+</p>
+
 Keepwise is a native macOS app for the folders nobody wants to sort: phone backups, old laptops, WhatsApp dumps, restored drives. It looks at every photo, video and file, groups copies and near-copies, and suggests **keep**, **review**, **junk**, **document** or **duplicate**, with a short reason you can check. Most of the work happens on your Mac. Cloud AI is optional.
 
 Keepwise never deletes anything on its own. When you clean up, it moves files to a folder you choose and writes an undo log first.
@@ -31,14 +41,31 @@ Keepwise never deletes anything on its own. When you clean up, it moves files to
 
 See [SECURITY.md](SECURITY.md) for details and how to report a problem.
 
-## Requirements
+## Screenshots
 
-- macOS 15 Sequoia or later
-- Xcode 16 or later (Swift 6 toolchain) to build from source
+<p align="center">
+  <img src="docs/images/home.png" width="49%" alt="Home: cleanup suggestions, exact copies and installers">
+  <img src="docs/images/details.png" width="49%" alt="A blurry photo with the reason it is suggested for cleanup">
+</p>
+<p align="center">
+  <img src="docs/images/docs.png" width="60%" alt="Documents recognised as insurance, utility bill and rent agreement">
+</p>
+
+<sub>Screenshots use a sample library: free stock photos from <a href="https://unsplash.com">Unsplash</a> (via <a href="https://picsum.photos">Lorem Picsum</a>) and made-up documents.</sub>
 
 ## Install
 
-There are no prebuilt downloads yet. Build from source:
+1. [Download Keepwise.zip](https://github.com/Divyansh-C13/keepwise/releases/latest/download/Keepwise.zip) from the [latest release](https://github.com/Divyansh-C13/keepwise/releases/latest).
+2. Double-click the zip, then drag **Keepwise** into your **Applications** folder.
+3. Open Keepwise. The first time, macOS says it *could not verify Keepwise is free of malware*, because the app is not signed with a paid Apple developer certificate. Click **Done**, then open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to the Keepwise message. You only do this once.
+
+Requires macOS 15 Sequoia or later, on an Apple Silicon or Intel Mac. The download does not include the optional face recognition models (see below). Each release lists the zip's SHA-256 checksum if you want to verify it.
+
+The `keepwise` and `keepwise-mcp` tools are inside the app at `/Applications/Keepwise.app/Contents/Helpers/`.
+
+### Build from source
+
+You need Xcode 16 or later (Swift 6 toolchain).
 
 ```bash
 git clone https://github.com/Divyansh-C13/keepwise.git
@@ -54,6 +81,12 @@ To build without installing:
 swift build -c release
 ```
 
+To build the same universal, ad-hoc signed `dist/Keepwise.zip` that releases ship:
+
+```bash
+./scripts/build-release.sh 0.1.0
+```
+
 ## Getting started
 
 1. Open Keepwise and add a folder or drive. The first scan reads every file on your Mac and can take a while on big drives.
@@ -63,7 +96,9 @@ swift build -c release
 
 ## Cloud AI (optional)
 
-Keys are added from the terminal so they never appear in shell history:
+Open **Settings → AI Assistant**, pick Google Gemini or Anthropic Claude, and paste your API key. It is saved in the macOS Keychain.
+
+If you build from source, you can also add keys from the terminal (they never appear in shell history):
 
 ```bash
 ./scripts/add-gemini-key.sh acct1     # Google Gemini, one per account
