@@ -25,3 +25,6 @@ logs/
 xcuserdata/
 DerivedData/
 *.xcuserstate
+
+# Release builds
+dist/
