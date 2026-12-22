@@ -375,10 +375,17 @@ extension View {
         buttonStyle(.borderedProminent).tint(fill)
     }
 
+    /// The accent for a whole window: light enough to read as text, with ticks on a fill dark enough to see them.
+    func appTint() -> some View { tint(Theme.indigo).toggleStyle(ReadableToggle()) }
+
     /// A coloured backing for white text or symbols: always the accent's Light Mode shade, which white can be read on.
     func solidBackground(_ color: Color, in shape: some Shape) -> some View {
         background { shape.fill(color).environment(\.colorScheme, .light) }
     }
+}
+
+private struct ReadableToggle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View { Toggle(configuration).tint(Theme.indigoFill) }
 }
 
 struct ScaledButton: ViewModifier {

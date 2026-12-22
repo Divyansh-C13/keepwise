@@ -28,7 +28,7 @@ private struct TextSizePicker: View {
             Picker("Text size", selection: $selection) {
                 ForEach(Theme.textSizes.indices, id: \.self) { i in Text(Theme.textSizes[i].name).tag(i) }
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.segmented).tint(Theme.indigoFill)
         }
     }
 }

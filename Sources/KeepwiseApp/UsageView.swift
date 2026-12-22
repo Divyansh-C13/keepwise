@@ -45,7 +45,7 @@ struct UsageView: View {
             .frame(maxWidth: .infinity)
         }
         .background(Theme.lightbox)
-        .tint(Theme.indigo)
+        .appTint()
         .task(id: "\(period.rawValue) \(jobs.running)") { await load() }
         .onReceive(timer) { _ in if jobs.running { Task { await load() } } }
     }
@@ -84,7 +84,7 @@ struct UsageView: View {
         Picker("Period", selection: $period) {
             ForEach(UsageReport.Period.allCases, id: \.self) { Text($0.title).tag($0) }
         }
-        .pickerStyle(.segmented).labelsHidden().fixedSize()
+        .pickerStyle(.segmented).tint(Theme.indigoFill).labelsHidden().fixedSize()
         .accessibilityLabel("Period")
     }
 
@@ -213,7 +213,7 @@ struct UsageView: View {
         Picker("Split by", selection: $split) {
             ForEach(UsageReport.Split.allCases, id: \.self) { Text($0.title).tag($0) }
         }
-        .pickerStyle(.segmented).fixedSize().font(.system(size: Theme.sz(12)))
+        .pickerStyle(.segmented).tint(Theme.indigoFill).fixedSize().font(.system(size: Theme.sz(12)))
     }
 
     private func chart(_ r: UsageReport, series: [String]) -> some View {
