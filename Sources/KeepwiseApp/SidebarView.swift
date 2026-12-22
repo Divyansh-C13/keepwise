@@ -115,7 +115,9 @@ struct SidebarView: View {
         .listStyle(.sidebar)
         // macOS sets the sidebar's row text itself; at the bigger text sizes ask it for its large rows.
         .environment(\.sidebarRowSize, Theme.textSizeIndex >= 1 ? .large : .medium)
-        .safeAreaInset(edge: .bottom, spacing: 0) { if store.freedBytes > 0 { freedFooter } }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) { UpdateCard(); if store.freedBytes > 0 { freedFooter } }
+        }
     }
 
     @ViewBuilder private var filters: some View {

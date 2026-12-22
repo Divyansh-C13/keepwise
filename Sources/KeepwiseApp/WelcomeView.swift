@@ -222,6 +222,8 @@ struct DisplaySettings: View {
                 note("Local Only keeps everything on this Mac: no cloud AI and no place names, in the app, the command line and connected assistants. Looking up a place name sends the photo's coordinates to Apple.")
             }
 
+            UpdateSettings(localOnly: store.config.localOnly)
+
             Section {
                 Picker("Daily review goal", selection: $dailyGoal) {
                     Text("Off").tag(0)
