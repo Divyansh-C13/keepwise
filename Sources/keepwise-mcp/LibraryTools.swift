@@ -29,7 +29,7 @@ func compact(_ r: MediaRecord) -> [String: Any] {
     if r.sensitive == true { o["sensitive"] = true }
     if let d = r.docClass { o["doc_class"] = d }
     if let u = r.unit { o["unit"] = u; if let n = r.unitFiles { o["unit_files"] = n } }
-    if let p = r.scores?.priority { o["priority"] = (p * 100).rounded() / 100 }
+    if r.userVerdict == nil, let p = r.scores?.priority { o["priority"] = (p * 100).rounded() / 100 }
     o["size"] = r.sizeBytes
     let issues = r.issues.map(\.kind.rawValue)
     if !issues.isEmpty { o["issues"] = issues }
@@ -506,7 +506,6 @@ private func choose(_ choice: Verdict?, paths: [String], db: Database, progress:
             try db.logChoice(r, choice)
             changes.append((r, choice))
             r.userVerdict = choice
-            if choice != nil { r.scores?.priority = nil }
             try db.upsert(r, featurePrint: nil)
             progress.report(index + 1, paths.count, "Saving choices")
         }
