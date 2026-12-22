@@ -11,6 +11,7 @@ struct FilterBar: View {
             Button { open = true } label: {
                 Label("Filters", systemImage: "line.3.horizontal.decrease.circle")
             }
+            .scaledButton()
             .help("Show only some of these files: by person, place, type, status or date")
             .popover(isPresented: $open, arrowEdge: .bottom) { FilterEditor(done: { open = false }).textSizeRoot() }
             ForEach(chips, id: \.text) { chip in

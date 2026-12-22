@@ -57,6 +57,10 @@ struct KeepwiseApp: App {
                 Button(store.selection.isEmpty ? "Move This List to Cleanup…" : "Move \(store.selection.count.fileCountText) to Cleanup…") { NotificationCenter.default.post(name: .moveList, object: nil) }
                     .disabled(jobs.running || store.filter == .overview || store.filter == .peopleMap || (store.selection.isEmpty && store.items.isEmpty))
             }
+            CommandGroup(after: .textEditing) {
+                Button("Find…") { NotificationCenter.default.post(name: .findFiles, object: nil) }
+                    .keyboardShortcut("f").disabled(store.isNew || store.reviewOpen)
+            }
             CommandGroup(after: .sidebar) {
                 Button("Show or Hide Details Panel") { NotificationCenter.default.post(name: .toggleInspector, object: nil) }
                     .keyboardShortcut("i", modifiers: [.command, .option])
@@ -144,6 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 extension Notification.Name {
     static let openFolders = Notification.Name("Keepwise.openFolders")
+    static let findFiles = Notification.Name("Keepwise.findFiles")
     static let openAISettings = Notification.Name("Keepwise.openAISettings")
     static let practiceReview = Notification.Name("Keepwise.practiceReview")
     static let shortcutGuide = Notification.Name("Keepwise.shortcutGuide")

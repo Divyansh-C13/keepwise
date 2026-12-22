@@ -35,7 +35,7 @@ struct SidebarView: View {
                 Section(header: SidebarHeader("Saved searches")) {
                     ForEach(store.savedSearches) { saved in
                         Button { store.openSearch(saved) } label: {
-                            Label(saved.name, systemImage: "bookmark")
+                            Label { Text(saved.name).font(.system(size: Theme.sz(13))) } icon: { Image(systemName: "bookmark") }
                                 .lineLimit(2)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(Rectangle())
@@ -54,7 +54,8 @@ struct SidebarView: View {
                     row(.verdict(.keep), "checkmark.circle", tint: Theme.leaf)
                 }
                 Button { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) { more.toggle() } } label: {
-                    Label(more ? "Fewer Filters" : "More Filters", systemImage: more ? "chevron.up" : "chevron.down")
+                    Label { Text(more ? "Fewer Filters" : "More Filters").font(.system(size: Theme.sz(13))) }
+                        icon: { Image(systemName: more ? "chevron.up" : "chevron.down").font(.system(size: Theme.sz(11))) }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain)
@@ -69,7 +70,7 @@ struct SidebarView: View {
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "clock.arrow.circlepath").foregroundStyle(Theme.indigo).frame(width: Theme.sz(18))
-                        Text("Recently Changed").lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                        Text("Recently Changed").font(.system(size: Theme.sz(13))).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 4)
                     }
                     .font(.system(size: Theme.sz(13)))
@@ -85,7 +86,7 @@ struct SidebarView: View {
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "arrow.uturn.backward.circle").foregroundStyle(Theme.leaf).frame(width: Theme.sz(18))
-                        Text("Recovery").lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                        Text("Recovery").font(.system(size: Theme.sz(13))).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 4)
                     }
                     .font(.system(size: Theme.sz(13)))
@@ -99,7 +100,7 @@ struct SidebarView: View {
                     Button { openWindow(id: "usage") } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "chart.bar.xaxis").foregroundStyle(Theme.indigo).frame(width: Theme.sz(18))
-                            Text("AI Usage").lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                            Text("AI Usage").font(.system(size: Theme.sz(13))).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 4)
                         }
                         .font(.system(size: Theme.sz(13)))
@@ -266,7 +267,8 @@ struct SidebarView: View {
     private func label(_ title: String, icon: String, count: Int?, tint: Color = .secondary, bytes: Int64? = nil) -> some View {
         HStack(spacing: 8) {
             Image(systemName: icon).foregroundStyle(tint).frame(width: Theme.sz(18)).accessibilityHidden(true)
-            Text(title).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            // The font sits on the text itself: macOS gives a sidebar row's plain text its own size.
+            Text(title).font(.system(size: Theme.sz(13))).lineLimit(2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             if let bytes, bytes > 0, (count ?? 0) > 0 {
                 Text(bytes.bytesText).font(.system(size: Theme.sz(10.5)).monospacedDigit()).foregroundStyle(.tertiary).lineLimit(1)

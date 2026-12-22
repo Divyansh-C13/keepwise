@@ -70,6 +70,8 @@ struct ContentView: View {
     }
     @State private var confirmMove = false
     @State private var moveSplit: LibraryActions.Partition?
+    @State private var searching = false
+    @State private var roomy = true
     @State private var moveSelection: (paths: [String], includeProtected: Bool, to: URL)?
     @State private var cleanupSummary: CleanupSummary?
     @State private var dropTargeted = false
@@ -180,8 +182,9 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .toggleInspector)) { _ in
             if canShowDetails { toggleDetails() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .findFiles)) { _ in if !store.isNew { searching = true } }
         .onReceive(NotificationCenter.default.publisher(for: .openAISettings)) { _ in SettingsTab.ai.choose(); openSettings() }
-        .searchable(text: $store.search, placement: .toolbar, prompt: "Search: beach, receipt, birthday, family…")
+        .searchable(text: $store.search, isPresented: $searching, placement: .toolbar, prompt: "Search: beach, receipt, birthday, family…")
         .onChange(of: store.search) {
             if !store.search.isEmpty && isPage { store.filter = .all }
         }
@@ -189,6 +192,8 @@ struct ContentView: View {
         .onChange(of: store.filter) { if isPage, !store.search.isEmpty { store.search = "" } }
         .tint(Theme.indigo)
         .toolbar { toolbar }
+        .toolbar(removing: .title)   // the sidebar says where you are; the buttons need the room
+        .onGeometryChange(for: Bool.self) { $0.size.width >= 1000 } action: { roomy = $0 }
         .onAppear { store.jobs = jobs; jobs.store = store; store.undoManager = undoManager; AppDelegate.activeJobs = jobs }
         .onChange(of: undoManager) { store.undoManager = undoManager }
         .onChange(of: store.currentQuery) { store.reviewPath = nil; store.saveWorkspace() }
@@ -295,7 +300,7 @@ struct ContentView: View {
     private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
             Button { chooseFolder() } label: { Label("Add Folder", systemImage: "folder.badge.plus") }
-                .labelStyle(.titleAndIcon)
+                .labelStyle(ToolbarLabel(titled: roomy || store.isNew))
                 .help("Add a folder of photos or files. Keepwise reads it on this Mac; nothing is moved.")
                 .disabled(jobs.running)
         }
@@ -313,7 +318,7 @@ struct ContentView: View {
             } primaryAction: {
                 jobs.analyze(store: store)
             }
-            .labelStyle(.titleAndIcon)
+            .labelStyle(ToolbarLabel(titled: roomy))
             .help(store.config.aiProvider == .claude ? "Send to Claude (\(store.config.claudeModel)) for suggestions and descriptions"
                   : "Send to Gemini Decision 1 + Gemma for suggestions and descriptions")
             .disabled(jobs.running)
@@ -676,6 +681,14 @@ struct ContentView: View {
     }
 }
 
+/// Words beside a toolbar symbol while the window has room for them.
+private struct ToolbarLabel: LabelStyle {
+    let titled: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        if titled { HStack(spacing: 6) { configuration.icon; configuration.title } } else { configuration.icon }
+    }
+}
+
 /// Puts a move batch back where it came from (Activity & Recovery, Cleanup Summary, and toast Undo).
 @MainActor func putBack(_ log: URL, store: LibraryStore, jobs: JobRunner) {
     jobs.runWithOutcome(title: "Putting files back", store: store) { progress in
@@ -804,9 +817,15 @@ struct LibraryHeader: View {
             }
             .pickerStyle(.inline)
         } label: {
-            Label("Sort: \(store.sort.short)", systemImage: "arrow.up.arrow.down").font(.system(size: Theme.sz(12)))
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.up.arrow.down")
+                Text("Sort: \(store.sort.short)")
+                Image(systemName: "chevron.down").font(.system(size: Theme.sz(9), weight: .semibold))
+            }
+            .font(.system(size: Theme.sz(12))).contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton)
+        // Not .borderlessButton: that one keeps its size at every text size.
+        .menuStyle(.button).buttonStyle(.plain).foregroundStyle(Theme.indigo)
         .fixedSize()
         .help(store.sort.help)
         .accessibilityLabel("Sort by \(store.sort.rawValue)")
