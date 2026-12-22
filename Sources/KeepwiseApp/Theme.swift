@@ -159,7 +159,7 @@ struct SortingBar: View {
             Part(id: $0.rawValue, label: $0.displayName, symbol: $0.symbol, color: $0.color,
                  count: store.counts[.verdict($0)] ?? 0, filter: .verdict($0))
         }
-        out.append(Part(id: "none", label: "No suggestion yet", symbol: "hourglass", color: Color.secondary.opacity(0.45),
+        out.append(Part(id: "none", label: "No suggestion", symbol: "hourglass", color: Color.secondary.opacity(0.45),
                         count: store.counts[.unanalysed] ?? 0, filter: .unanalysed))
         return out.filter { $0.count > 0 }
     }
@@ -199,7 +199,7 @@ struct SortingBar: View {
         }
         .buttonStyle(.plain)
         .help("\(p.label): \(p.count.formatted())")
-        .accessibilityLabel("\(p.label), \(p.count) items")
+        .accessibilityLabel("\(p.label), \(p.count.fileCountText)")
     }
 
     private func legend(_ p: Part) -> some View {
@@ -411,6 +411,11 @@ enum TextSize {
         TextScaleStore.shared.index = min(max(TextScaleStore.shared.index + d, 0), Theme.textSizes.count - 1)
     }
     static func reset() { TextScaleStore.shared.index = 0 }
+}
+
+extension NSApplication {
+    /// The main Keepwise window, whichever window is in front.
+    var libraryWindow: NSWindow? { windows.first { $0.identifier?.rawValue.hasPrefix("main") == true && $0.isVisible } ?? mainWindow ?? keyWindow }
 }
 
 extension Int {

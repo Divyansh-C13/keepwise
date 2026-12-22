@@ -30,10 +30,18 @@ struct PeopleView: View {
                     VStack(spacing: 12) {
                         Image(systemName: "person.2.crop.square.stack")
                             .font(.system(size: Theme.sz(44), weight: .light)).foregroundStyle(Theme.indigo)
-                        Text("No people found yet").font(Theme.caption(20, weight: .bold))
-                        Text("Scan a folder of photos, or name a face in the Details panel, and Keepwise will group everyone privately on this Mac.")
+                        let ready = FaceEmbedder.anyInstalled, withFaces = store.counts[.people] ?? 0
+                        Text(ready ? "No people yet" : "Keepwise can't tell people apart yet").font(Theme.caption(20, weight: .bold))
+                        Text(ready ? "Add a folder with photos of people, and Keepwise groups each person's photos here, privately on this Mac."
+                             : "Finding faces works, but recognising the same person again needs a face model, and this copy of Keepwise came without one.")
                             .font(.system(size: Theme.sz(13))).foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center).frame(maxWidth: 420)
+                            .multilineTextAlignment(.center).frame(maxWidth: Theme.sz(420))
+                        if !ready {
+                            HStack(spacing: 12) {
+                                if withFaces > 0 { Button("Show \(withFaces.fileCountText) with People") { store.filter = .people }.scaledButton() }
+                                Link("How to Add a Face Model ↗", destination: URL(string: "https://github.com/Divyansh-C13/keepwise#face-recognition-models-optional")!)
+                            }
+                        }
                     }
                     .frame(maxWidth: .infinity).padding(.vertical, 60)
                 } else {

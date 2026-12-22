@@ -13,7 +13,7 @@ struct SidebarView: View {
             Section {
                 row(.overview, "square.grid.3x3.topleft.filled", tint: Theme.indigo)
                 row(.all, "photo.on.rectangle.angled", tint: Theme.indigo)
-                smart(.needsEyes, always: true)
+                row(.needsEyes, "eye.circle.fill", tint: Theme.marigold)
                 if (store.counts[.verdict(.duplicate)] ?? 0) > 0 || store.filter == .verdict(.duplicate) {
                     row(.verdict(.duplicate), "square.on.square", tint: Theme.mauve)
                 }
@@ -42,7 +42,7 @@ struct SidebarView: View {
                     }
                 }
             }
-            Section(isExpanded: $libraryExpanded) {
+            if !store.isNew { Section(isExpanded: $libraryExpanded) {
                 row(.peopleMap, "person.2", tint: Theme.indigo)
                 if (store.counts[.paperwork] ?? 0) > 0 || store.filter == .paperwork {
                     smart(.paperwork, always: true)
@@ -57,9 +57,9 @@ struct SidebarView: View {
                 }.buttonStyle(.plain)
             } header: {
                 SidebarHeader("Library")
-            }
+            } }
             if more { filters }
-            Section(header: SidebarHeader("History & Recovery")) {
+            if !store.isNew { Section(header: SidebarHeader("Activity")) {
                 Button {
                     store.activityTab = "recent"
                     openWindow(id: "activity")
@@ -92,7 +92,7 @@ struct SidebarView: View {
                 .buttonStyle(.plain)
                 .help("Review files moved to Cleanup, put them back, or move them to Trash")
 
-                if !store.config.localOnly {
+                if store.config.cloudAISetUp {
                     Button { openWindow(id: "usage") } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "chart.bar.xaxis").foregroundStyle(Theme.indigo).frame(width: Theme.sz(18))
@@ -106,12 +106,12 @@ struct SidebarView: View {
                     .buttonStyle(.plain)
                     .help("What cloud AI checked and what it cost")
                 }
-            }
+            } }
         }
         .listStyle(.sidebar)
         // macOS sets the sidebar's row text itself; at the bigger text sizes ask it for its large rows.
         .environment(\.sidebarRowSize, Theme.textSizeIndex >= 1 ? .large : .medium)
-        .safeAreaInset(edge: .bottom, spacing: 0) { freedFooter }
+        .safeAreaInset(edge: .bottom, spacing: 0) { if !store.isNew { freedFooter } }
     }
 
     @ViewBuilder private var filters: some View {
@@ -256,7 +256,7 @@ struct SidebarView: View {
 
     private func label(_ title: String, icon: String, count: Int?, tint: Color = .secondary, bytes: Int64? = nil) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: icon).foregroundStyle(tint).frame(width: Theme.sz(18))
+            Image(systemName: icon).foregroundStyle(tint).frame(width: Theme.sz(18)).accessibilityHidden(true)
             Text(title).lineLimit(2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             if let bytes, bytes > 0, (count ?? 0) > 0 {
@@ -297,6 +297,21 @@ extension SidebarView {
 }
 
 extension MediaKind {
+    /// One file of this kind, as VoiceOver says it.
+    var spokenName: String {
+        switch self {
+        case .photo: "photo"
+        case .video: "video"
+        case .document: "document"
+        case .spreadsheet: "spreadsheet"
+        case .presentation: "presentation"
+        case .text: "text file"
+        case .audio: "audio"
+        case .archive: "archive"
+        case .installer: "installer"
+        case .other: "file"
+        }
+    }
     var symbol: String {
         switch self {
         case .photo: "photo"

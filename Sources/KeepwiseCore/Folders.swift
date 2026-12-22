@@ -15,7 +15,7 @@ public struct FolderStat: Sendable, Equatable {
     public var path: String
     public var files: Int
     public var bytes: Int64
-    /// Still to decide: review or junk or copy, not yet decided by you, still in place.
+    /// Suggestions left to check: marked review, cleanup or copy, not yet decided by you, still in place.
     public var toDecide: Int
     /// Scanned after this folder was marked reviewed.
     public var newSinceReview: Int

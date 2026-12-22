@@ -94,7 +94,7 @@ struct ComparisonView: View {
     /// Standard text: a comfortable fixed size. Bigger text: as large as the window, so the photos and the Keep
     /// buttons still fit.
     private var idealSize: CGSize {
-        guard Theme.scale > 1, let f = (NSApp.mainWindow ?? NSApp.keyWindow)?.contentLayoutRect.size else {
+        guard Theme.scale > 1, let f = NSApp.libraryWindow?.contentLayoutRect.size else {
             return CGSize(width: 920, height: 610)
         }
         return CGSize(width: max(920, f.width - 24), height: max(610, f.height - 8))

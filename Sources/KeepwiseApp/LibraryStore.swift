@@ -55,7 +55,7 @@ enum LibraryFilter: Codable, Hashable, Sendable {
         case .peopleMap: "People"
         case .newFiles: "New since review"
         case .all: "All Files"
-        case .unanalysed: "No suggestion yet"
+        case .unanalysed: "No suggestion"
         case .verdict(.duplicate): "Exact Copies"
         case .verdict(let v): v.displayName
         case .whatsapp: "WhatsApp"
@@ -75,7 +75,7 @@ enum LibraryFilter: Codable, Hashable, Sendable {
         case .toConfirm: "Who's this?"
         case .kind(let k): k.title
         case .safeToClear: "Suggested Cleanup"
-        case .needsEyes: "Needs Review"
+        case .needsEyes: "To Review"
         case .bigStale: "Big & unused"
         case .expiring: "Out of date"
         case .paperwork: "Documents"
@@ -88,10 +88,23 @@ enum LibraryFilter: Codable, Hashable, Sendable {
     }
 
     /// One-line explanation shown under the title of smart views.
+    /// Lists of files to clear out: the header offers to move them.
+    var offersCleanup: Bool {
+        switch self {
+        case .verdict(.junk), .verdict(.duplicate), .safeToClear, .issue, .expiring: true
+        default: false
+        }
+    }
+
     var subtitle: String? {
         switch self {
         case .safeToClear: "Low-scoring cleanup suggestions. Check these files before moving them."
-        case .needsEyes: "Start with the suggestions that need your attention."
+        case .needsEyes: "Files you haven't decided on yet, the ones that need you most first."
+        case .verdict(.duplicate): "Each one is identical to a file you keep somewhere else. Select it to see where the original is."
+        case .verdict(.junk): "Suggested for cleanup, or marked by you. They stay where they are until you move them."
+        case .nearDuplicates: "Several photos of the same moment. The star marks the best one."
+        case .newFiles: "Added to a folder after you marked it reviewed."
+        case .unanalysed: "Nothing stood out about these on this Mac. Cloud AI can take a closer look, if you want it to."
         case .bigStale: "The largest files you haven't touched in a long time."
         case .expiring: "Tickets, offers and documents whose recorded expiry date has passed."
         case .paperwork: "Recognised documents, grouped by type."
@@ -135,7 +148,7 @@ enum LibraryFilter: Codable, Hashable, Sendable {
         case .toConfirm: ("people_suggested IS NOT NULL", [])
         case .kind(let k): ("kind=?", [k.rawValue])
         case .safeToClear: ("verdict='junk' AND " + ScoreSQL.cleanupEligibility, [])
-        case .needsEyes: ("verdict='review' AND \(Self.inPlace)", [])
+        case .needsEyes: (ScoreSQL.homeReview, [])
         case .bigStale: ("size_bytes>=\(Self.bigMin) AND (relevance<0.2 OR relevance IS NULL) AND \(Self.inPlace)", [])
         case .expiring: (Self.expiredSQL, [])
         case .paperwork: ("doc_class IS NOT NULL", [])
@@ -354,6 +367,8 @@ final class LibraryStore {
     private(set) var matchingTotal = 0
     var isTruncated: Bool { matchingTotal > items.count }
     var loading = false
+    /// Counted, and nothing was ever added: only what helps to start is shown.
+    var isNew: Bool { facetsVersion > 0 && totalCount == 0 && folderStats.isEmpty }
     var selection: Set<String> = [] {
         didSet { if selection != oldValue { refreshSelectedRecord() } }
     }
@@ -364,7 +379,8 @@ final class LibraryStore {
     var anchor: String?
 
     private func rebuildSectionsLocally() {
-        sections = DaySection.group(items, mode: grouping)
+        // Keep the headings as they are while you decide; only a reload may switch between days and months.
+        sections = DaySection.group(items, mode: grouping, grain: sections.first?.grain)
         indexByPath = Dictionary(items.enumerated().map { ($1.path, $0) }, uniquingKeysWith: { a, _ in a })
         var starts: [Int] = []
         starts.reserveCapacity(sections.count)
@@ -873,7 +889,7 @@ final class LibraryStore {
                 // A scan or analysis commits every second: recounting 100,000 files each time kept the app busy and
                 // everything else waiting. Counts at most every 30 s, the grid when the work finishes.
                 gridStale = true
-                if Date().timeIntervalSince(lastCountsAt) >= 30 { refreshCounts() }
+                if Date().timeIntervalSince(lastCountsAt) >= (totalCount < 5_000 ? 6 : 30) { refreshCounts() }
             } else {
                 reload()
             }
@@ -1399,7 +1415,7 @@ final class LibraryStore {
             guard let v else { return false }   // clearing: the AI verdict comes back; the reload decides
             switch filter {
             case .verdict(let fv): return v != fv
-            case .needsEyes: return v != .review
+            case .needsEyes: return true
             case .safeToClear: return v != .junk
             case .unanalysed: return true
             default: return false
@@ -1505,15 +1521,16 @@ extension Int64 {
     var bytesText: String { ByteCountFormatter.string(fromByteCount: self, countStyle: .file) }
 }
 
-/// Grid section: one day (with the most common place that day), one document class / folder type, or one flat section.
+/// Grid section: one day, month or year (with the most common place), one document class / folder type, or one flat section.
 struct DaySection: Identifiable, Sendable {
     enum Mode: Sendable { case day, docClass, unit, none }
     let id: String
     let title: String
     let subtitle: String?
     let items: [MediaItem]
+    var grain: DateGrain?
 
-    static func group(_ items: [MediaItem], mode: Mode) -> [DaySection] {
+    static func group(_ items: [MediaItem], mode: Mode, grain: DateGrain? = nil) -> [DaySection] {
         switch mode {
         case .none:
             return items.isEmpty ? [] : [DaySection(id: "all", title: "", subtitle: nil, items: items)]
@@ -1538,6 +1555,9 @@ struct DaySection: Identifiable, Sendable {
         }
         let cal = Calendar.current
         let thisYear = cal.component(.year, from: Date())
+        let days = items.map { i in i.date.map { let c = cal.dateComponents([.year, .month, .day], from: $0); return c.year! * 10_000 + c.month! * 100 + c.day! } ?? -1 }
+        let grain = grain ?? DateGrain.fitting(days)
+        if grain == .whole { return items.isEmpty ? [] : [DaySection(id: "all", title: "", subtitle: nil, items: items, grain: grain)] }
         var out: [DaySection] = []
         var bucket: [MediaItem] = []
         var currentKey: Int?
@@ -1545,16 +1565,23 @@ struct DaySection: Identifiable, Sendable {
             guard let key = currentKey, !bucket.isEmpty else { return }
             let date = bucket.first?.date
             let title = date.map { d -> String in
-                let sameYear = cal.component(.year, from: d) == thisYear
-                return d.formatted(.dateTime.weekday(.wide).day().month(.wide).year(sameYear ? .omitted : .defaultDigits))
+                switch grain {
+                case .day:
+                    let sameYear = cal.component(.year, from: d) == thisYear
+                    return d.formatted(.dateTime.weekday(.wide).day().month(.wide).year(sameYear ? .omitted : .defaultDigits))
+                case .month: return d.formatted(.dateTime.month(.wide).year())
+                case .year, .whole: return d.formatted(.dateTime.year())
+                }
             } ?? "Undated"
             var places: [String: Int] = [:]
             for i in bucket { if let p = i.place?.shortPlace { places[p, default: 0] += 1 } }
-            out.append(DaySection(id: "\(key)-\(out.count)", title: title, subtitle: places.max { $0.value < $1.value }?.key, items: bucket))
+            // A whole month is only "in Goa" when most of its photos are.
+            let place = places.max { $0.value < $1.value }.flatMap { grain == .day || $0.value * 2 > bucket.count ? $0.key : nil }
+            out.append(DaySection(id: "\(key)-\(out.count)", title: title, subtitle: place, items: bucket, grain: grain))
             bucket = []
         }
-        for item in items {
-            let key = item.date.map { let c = cal.dateComponents([.year, .month, .day], from: $0); return c.year! * 10_000 + c.month! * 100 + c.day! } ?? -1
+        for (item, day) in zip(items, days) {
+            let key = grain.key(day)
             if key != currentKey { flush(); currentKey = key }
             bucket.append(item)
         }
@@ -1572,7 +1599,7 @@ extension IssueKind {
         case .tiny: "Thumbnails and icons, too small to print or view."
         case .forwarded, .promo, .meme: "Forwards, greetings and ads you didn't make."
         case .accidental: "Pocket shots and blank frames."
-        case .similar: "Weaker versions of a shot you're keeping."
+        case .similar: "A better photo of the same moment is in your library."
         case .largeVideo, .largeFile: "Taking the most space."
         case .temporary: "Leftovers from downloads and apps."
         case .installer: "Installers you've already used."

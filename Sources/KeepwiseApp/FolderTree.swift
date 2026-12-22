@@ -154,7 +154,7 @@ struct FolderTreeSection: View {
                 Image(systemName: "square.stack.3d.up").foregroundStyle(Theme.indigo).frame(width: 20)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(store.hiddenFolders.isEmpty ? "All folders" : "All ticked folders").font(.system(size: Theme.sz(13)))
-                    Text("\(done) of \(total) reviewed").font(.system(size: Theme.sz(11))).foregroundStyle(.secondary)
+                    if done > 0 { Text("\(done) of \(total) folders reviewed").font(.system(size: Theme.sz(11))).foregroundStyle(.secondary) }
                 }
                 Spacer(minLength: 4)
             }
@@ -254,7 +254,7 @@ struct FolderRow: View {
             .buttonStyle(.plain)
             .opacity(tick == .off ? 0.45 : 1)
             .help(helpText)
-            .accessibilityLabel("\(node.label), \(node.files.fileCountText)\(node.isReviewed ? ", reviewed" : "")\(node.toDecide > 0 ? ", \(node.toDecide) still to decide" : "")")
+            .accessibilityLabel("\(node.label), \(node.files.fileCountText)\(node.isReviewed ? ", reviewed" : "")\(node.toDecide > 0 ? ", \(node.toDecide) suggestions to check" : "")")
             .accessibilityHint("Shows only this folder")
         }
         .contextMenu {
@@ -319,18 +319,11 @@ struct FolderRow: View {
                 .background(Color.secondary.opacity(0.18), in: Capsule()).foregroundStyle(.secondary)
                 .help("This drive isn't plugged in. Keepwise keeps everything it knew about it.")
         }
-        // An open folder's subfolders show their own numbers, so only closed folders and last-level ones add the
-        // still-to-decide count.
-        if open {
-        } else if node.newSinceReview > 0 {
+        // An open folder's subfolders show their own numbers.
+        if !open && node.newSinceReview > 0 {
             Text("\(node.newSinceReview) new").font(.system(size: Theme.sz(10.5), weight: .semibold))
                 .padding(.horizontal, 6).padding(.vertical, 1)
                 .background(Theme.indigo.opacity(0.2), in: Capsule()).foregroundStyle(Theme.indigo)
-        } else if node.toDecide > 0 && !node.isReviewed {
-            Text("\(node.toDecide)").font(.system(size: Theme.sz(10.5), weight: .semibold).monospacedDigit())
-                .padding(.horizontal, 6).padding(.vertical, 1)
-                .background(Theme.marigold.opacity(0.2), in: Capsule()).foregroundStyle(Theme.marigold)
-                .help("\(node.toDecide.fileCountText) still to decide")
         }
         Text(node.files.formatted()).font(.system(size: Theme.sz(11.5)).monospacedDigit()).foregroundStyle(.secondary)
     }
@@ -352,7 +345,7 @@ struct FolderRow: View {
 
     private var helpText: String {
         var s = node.path + "\n\(node.files.fileCountText)"
-        if node.toDecide > 0 { s += ", \(node.toDecide) still to decide" }
+        if node.toDecide > 0 { s += ", \(node.toDecide) with a suggestion to check" }
         if node.isReviewed, let d = node.lastReviewed { s += "\nReviewed \(FolderScopeBanner.day(d))" }
         else if node.isPartlyReviewed { s += "\n\(node.reviewedFolders) of \(node.folders) folders reviewed" }
         if node.newSinceReview > 0 { s += "\n\(node.newSinceReview) new since you reviewed it" }
@@ -498,15 +491,15 @@ struct FolderScopeBanner: View {
     }
 
     private func dialogTitle(_ n: FolderNode?) -> String {
-        "\((n?.toDecide ?? 0).fileCountText) in this folder still to decide"
+        "\((n?.toDecide ?? 0).fileCountText) in this folder \(n?.toDecide == 1 ? "has" : "have") a suggestion you haven't checked"
     }
 
     private func subtitle(_ n: FolderNode?, reviewed: Bool) -> String {
         guard let n else { return "Folder" }
         var parts = [n.files.fileCountText, n.bytes.bytesText]
         if reviewed, let d = n.lastReviewed { parts.append("reviewed \(Self.day(d))") }
-        else if n.toDecide > 0 { parts.append("\(n.toDecide) to decide") }
-        else { parts.append("nothing left to decide") }
+        else if n.toDecide > 0 { parts.append("\(n.toDecide.formatted()) \(n.toDecide == 1 ? "suggestion" : "suggestions") to check") }
+        else { parts.append("no suggestions left to check") }
         if n.isPartlyReviewed { parts.append("\(n.reviewedFolders) of \(n.folders) subfolders reviewed") }
         if n.newSinceReview > 0 { parts.append("\(n.newSinceReview) new since review") }
         return parts.joined(separator: " · ")

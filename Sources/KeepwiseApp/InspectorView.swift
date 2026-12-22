@@ -112,7 +112,7 @@ struct RecordDetail: View {
                     }
                     verdictBlock
                     if let by = record.protectedBy, !by.isEmpty { protectionBanner(by) }
-                    if let s = record.scores {
+                    if record.effectiveVerdict != nil, let s = record.scores {
                         DisclosureGroup("Why this suggestion?") { WhyBlock(scores: s) }
                     }
                     paperwork
@@ -259,9 +259,9 @@ struct RecordDetail: View {
             Group {
                 if let dup = record.exactDuplicateOf, record.userVerdict == nil {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Possible copy. Keepwise verifies the original before moving this file.")
+                        Text("Identical to another file. The original is checked again before this one is moved.")
                         Button { store.selection = [dup] } label: {
-                            Text("Show original: \((dup as NSString).lastPathComponent)").lineLimit(1).truncationMode(.middle)
+                            Text("Show the original in “\(((dup as NSString).deletingLastPathComponent as NSString).lastPathComponent)”").lineLimit(1).truncationMode(.middle)
                         }
                         .buttonStyle(.link).help(dup)
                     }
@@ -383,7 +383,7 @@ struct RecordDetail: View {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(i.kind.title).font(.system(size: Theme.sz(12.5), weight: .medium))
                                 if i.kind == .duplicate, let o = record.exactDuplicateOf {
-                                    Button("Same file as \((o as NSString).lastPathComponent)") { store.selection = [o] }
+                                    Button("Same file as \((o as NSString).lastPathComponent) in “\(((o as NSString).deletingLastPathComponent as NSString).lastPathComponent)”") { store.selection = [o] }
                                         .buttonStyle(.link).font(.system(size: Theme.sz(11.5)))
                                 } else {
                                     Text(i.detail).font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
