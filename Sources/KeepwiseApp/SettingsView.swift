@@ -426,7 +426,7 @@ struct PeopleAndProtectionSettings: View {
                     }
                 }
                 HStack {
-                    TextField("Add a name", text: $newPerson).onSubmit(addPerson)
+                    TextField("Add a name", text: $newPerson, prompt: Text("Add a name")).labelsHidden().textFieldStyle(.roundedBorder).onSubmit(addPerson)
                     Button("Protect", action: addPerson).disabled(newPerson.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
@@ -452,7 +452,7 @@ struct PeopleAndProtectionSettings: View {
                     }
                 }
                 HStack {
-                    TextField("Add a tag", text: $newTag).onSubmit(addTag)
+                    TextField("Add a tag", text: $newTag, prompt: Text("Add a tag")).labelsHidden().textFieldStyle(.roundedBorder).onSubmit(addTag)
                     Button("Add", action: addTag).disabled(newTag.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
@@ -469,7 +469,7 @@ struct PeopleAndProtectionSettings: View {
                     ForEach(FaceEmbedder.catalog) { m in
                         let installed = FaceEmbedder.isInstalled(m.id)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(m.title + (installed ? "" : " — not installed"))
+                            Text(m.title + (installed ? "" : " (not installed)"))
                             Text(m.summary).font(.system(size: Theme.sz(11))).foregroundStyle(.secondary)
                         }
                         .tag(m.id)
@@ -518,27 +518,28 @@ struct ScanKindsSettings: View {
             Section {
                 ForEach(MediaKind.allCases, id: \.self) { k in
                     let isOnly = store.config.scanKinds.count == 1 && store.config.scanKinds.contains(k)
-                    Toggle(isOn: Binding(
-                        get: { store.config.scanKinds.contains(k) },
-                        set: { on in
-                            var s = store.config.scanKinds
-                            if on { s.insert(k) } else if s.count > 1 { s.remove(k) }
-                            store.config.scanKinds = s
-                            try? store.config.save()
-                        })) {
-                        HStack(spacing: 10) {
-                            Image(systemName: k.symbol).foregroundStyle(k.tint).frame(width: 18)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(k.title)
-                                Text(k.detail).font(.system(size: Theme.sz(11))).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            if let n = store.kindCounts.first(where: { $0.0 == k })?.1 {
-                                Text("\(n.formatted()) in library").font(.system(size: Theme.sz(11)).monospacedDigit()).foregroundStyle(.secondary)
-                            }
+                    HStack(spacing: 10) {
+                        Image(systemName: k.symbol).foregroundStyle(k.tint).frame(width: 18).accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(k.title)
+                            Text(k.detail).font(.system(size: Theme.sz(11))).foregroundStyle(.secondary)
                         }
+                        Spacer()
+                        // The counts follow the folders in view, so they're only the library's when all of it is.
+                        if store.scopeFolder == nil, store.hiddenFolders.isEmpty, let n = store.kindCounts.first(where: { $0.0 == k })?.1 {
+                            Text("\(n.formatted()) in library").font(.system(size: Theme.sz(11)).monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                        Toggle(k.title, isOn: Binding(
+                            get: { store.config.scanKinds.contains(k) },
+                            set: { on in
+                                var s = store.config.scanKinds
+                                if on { s.insert(k) } else if s.count > 1 { s.remove(k) }
+                                store.config.scanKinds = s
+                                try? store.config.save()
+                            }))
+                            .labelsHidden()
+                            .disabled(isOnly)
                     }
-                    .disabled(isOnly)
                 }
             } header: {
                 Text("Scan these kinds of file")
@@ -647,7 +648,7 @@ struct AboutSettings: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Thumbnail cache")
-                        Text(cacheBytes.map { $0 > 0 ? "\($0.bytesText) on disk (auto-capped at 500 MB)" : "Empty" } ?? "Calculating…")
+                        Text(cacheBytes.map { $0 > 0 ? "\($0.bytesText) on disk, kept under 500 MB" : "Empty" } ?? "Calculating…")
                             .font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
                     }
                     Spacer()

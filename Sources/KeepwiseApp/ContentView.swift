@@ -464,12 +464,12 @@ struct ContentView: View {
                     let src = URL(fileURLWithPath: r.path)
                     guard SharePrivacy.eligible(r) else {
                         failed += 1
-                        warnings.append("\(src.lastPathComponent) — not eligible for export")
+                        warnings.append("\(src.lastPathComponent): private or no longer available")
                         continue
                     }
                     guard fm.fileExists(atPath: r.path) else {
                         failed += 1
-                        warnings.append("\(src.lastPathComponent) — missing from disk")
+                        warnings.append("\(src.lastPathComponent): missing from disk")
                         continue
                     }
                     let folder: URL
@@ -511,7 +511,7 @@ struct ContentView: View {
                         copied += 1
                     } catch {
                         failed += 1
-                        warnings.append("\(src.lastPathComponent) — \(error.localizedDescription)")
+                        warnings.append("\(src.lastPathComponent): \(error.localizedDescription)")
                     }
                     progress(copied + failed, paths.count, src.lastPathComponent)
                 }
@@ -538,11 +538,11 @@ struct ContentView: View {
     private func exportCSV() {
         let p = NSSavePanel()
         p.allowedContentTypes = [.commaSeparatedText]
-        let details = NSButton(checkboxWithTitle: "Also include names, locations on disk, descriptions and map coordinates", target: nil, action: nil)
+        let details = NSButton(checkboxWithTitle: "Also include folders, places, people and descriptions", target: nil, action: nil)
         details.state = .off
         details.sizeToFit()
         p.accessoryView = details
-        p.message = "Lists each file’s type, choice and size. Private files, and folders treated as one item, are always left out."
+        p.message = "Lists each file’s name, type, date, size and choice. Private files, and folders treated as one item, are always left out."
         p.nameFieldStringValue = "Keepwise - \(store.filter.title).csv"
         guard p.runModal() == .OK, let url = p.url else { return }
         let includeDetails = details.state == .on
@@ -562,8 +562,8 @@ struct ContentView: View {
                     try ctx.checkCancelled()
                     let recs = await reader.records(Array(paths[start..<min(start + 500, paths.count)]))
                     exported += recs.filter(SharePrivacy.eligible).count
-                    var chunk = SharePrivacy.csv(recs, includeDetails: includeDetails)
-                    if start > 0, let nl = chunk.firstIndex(of: "\n") { chunk = String(chunk[chunk.index(after: nl)...]) }
+                    var chunk = SharePrivacy.spreadsheet(recs, includeDetails: includeDetails) { $0.displayName }
+                    if start > 0, let nl = chunk.firstIndex(of: "\r\n") { chunk = String(chunk[chunk.index(after: nl)...]) }
                     if let data = chunk.data(using: .utf8) { try handle.write(contentsOf: data) }
                     ctx.progress(min(start + 500, paths.count), paths.count, url.lastPathComponent)
                 }
@@ -577,7 +577,9 @@ struct ContentView: View {
                 try? FileManager.default.removeItem(at: tmp)
                 throw error
             }
-            return "Exported \(exported.fileCountText) to \(url.lastPathComponent). \(paths.count - exported) left out."
+            await MainActor.run { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            let leftOut = paths.count - exported
+            return "Exported \(exported.fileCountText) to \(url.lastPathComponent)." + (leftOut > 0 ? " Left out \(leftOut.fileCountText) (private files or folder units)." : "")
         }
     }
 

@@ -70,7 +70,7 @@ func runUpdateChecks() throws {
 
         // The download
         var wrong = update; wrong.sha256 = String(repeating: "0", count: 64)
-        check(try problem { _ = try UpdateInstaller.prepare(zip: zip, update: wrong, replacing: old, in: room()) } == .damaged)
+        check(problem { _ = try UpdateInstaller.prepare(zip: zip, update: wrong, replacing: old, in: room()) } == .damaged)
         let (oldZip, oldInfo) = try pack(app("0.2.9", at: "older/Keepwise.app"))
         check(problem { _ = try UpdateInstaller.prepare(zip: oldZip, update: oldInfo, replacing: old, in: room()) } == .wrongApp)
         let (otherZip, otherInfo) = try pack(app("0.3.0", at: "other/Keepwise.app", id: "test.other"))

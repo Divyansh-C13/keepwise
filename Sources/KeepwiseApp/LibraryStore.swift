@@ -610,7 +610,7 @@ final class LibraryStore {
     func confirmRemoveFromLibrary(_ folder: String) {
         Task {
             guard let (files, moved) = try? await writer.libraryFiles(in: folder) else { return }
-            let name = (folder as NSString).lastPathComponent
+            let name = FolderNode.find(folder, in: folderTree)?.label ?? (folder as NSString).lastPathComponent
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = "Remove “\(name)” from Keepwise?"

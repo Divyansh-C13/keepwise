@@ -165,7 +165,7 @@ struct UpdateSettings: View {
         Section {
             Toggle("Check for updates every day", isOn: $updater.checksAutomatically)
             Toggle("Install updates automatically", isOn: $updater.installsAutomatically).disabled(!updater.checksAutomatically)
-            LabeledContent("Version \(Updater.current)") {
+            LabeledContent("Version \(Updater.current.description)") {
                 Button("Check Now…") { openWindow(id: "update"); updater.check() }
             }
         } header: { Text("Updates") } footer: {

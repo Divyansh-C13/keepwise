@@ -311,7 +311,7 @@ public enum Rules {
                 return (.document, ["\(label) for \(day(bd)) — upcoming"] + title)
             }
             guard let exp = r.expires else { return (.document, ["\(label) — date unknown"] + title) }
-            let key = Calendar.current.date(byAdding: c == "ticket" ? DateComponents(month: -6) : DateComponents(day: -30), to: exp) ?? exp
+            let key = c == "ticket" ? r.ticketDay ?? exp : Calendar.current.date(byAdding: .day, value: -30, to: exp) ?? exp
             if exp < now {
                 // A screenshot/photo with people in it is never junked for its text.
                 if r.kind == .photo, r.vision.faceCount > 0 { return (.review, ["\(label) for \(day(key)) is over, but people are in it"]) }

@@ -71,7 +71,7 @@ extension MediaKind {
         case .text: "Plain text, Markdown, JSON, logs, code"
         case .audio: "Music, recordings, WhatsApp voice notes"
         case .archive: "ZIP, RAR, 7z, tar"
-        case .installer: "DMG, PKG, EXE, APK — can usually be downloaded again"
+        case .installer: "DMG, PKG, EXE, APK (can usually be downloaded again)"
         case .other: "Anything else"
         }
     }

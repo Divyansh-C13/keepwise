@@ -29,6 +29,20 @@ struct FolderNode: Identifiable, Equatable {
         nodes.flatMap { n in (n.hasFiles ? [n] : []) + flatten(n.children) }
     }
 
+    /// This folder without the unticked folders inside it, so its numbers match what the page below shows.
+    func ticked(hiding hidden: [String]) -> FolderNode {
+        guard hidden.contains(where: { FolderScope.isInside($0, path) }) else { return self }
+        var n = self
+        func add(_ c: FolderNode, _ sign: Int) {
+            n.files += sign * c.files; n.bytes += Int64(sign) * c.bytes; n.toDecide += sign * c.toDecide
+            n.newSinceReview += sign * c.newSinceReview; n.folders += sign * c.folders; n.reviewedFolders += sign * c.reviewedFolders
+        }
+        n.children = children.filter { c in !hidden.contains { FolderScope.isInside(c.path, $0) } }.map { $0.ticked(hiding: hidden) }
+        children.forEach { add($0, -1) }
+        n.children.forEach { add($0, 1) }
+        return n
+    }
+
     var isReviewed: Bool { folders > 0 && reviewedFolders == folders }
     var isPartlyReviewed: Bool { reviewedFolders > 0 && reviewedFolders < folders }
 
@@ -372,7 +386,8 @@ struct FolderScopeBanner: View {
 
     var body: some View {
         if let scope = store.scopeFolder {
-            let node = FolderNode.find(scope, in: store.folderTree)
+            let node = FolderNode.find(scope, in: store.folderTree)?
+                .ticked(hiding: store.folderSelection.hiddenFolders(offline: store.offlineDrives, within: scope))
             let reviewed = node?.isReviewed == true && node?.newSinceReview == 0
             VStack(alignment: .leading, spacing: 8) {
             pathTrail(scope)

@@ -255,6 +255,41 @@ struct Tag: View {
     }
 }
 
+/// Equal buttons in tidy rows.
+struct EvenRows: Layout {
+    var spacing: CGFloat = 6
+
+    /// Everything on one line if it fits, else in two equal columns, else one below the other: never three and a leftover.
+    private func columns(_ width: CGFloat, _ subviews: Subviews) -> Int {
+        let widest = subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+        return [subviews.count, 2].first { $0 > 0 && CGFloat($0) * widest + CGFloat($0 - 1) * spacing <= width } ?? 1
+    }
+    private func rows(_ width: CGFloat, _ subviews: Subviews) -> (cell: CGFloat, count: Int, heights: [CGFloat]) {
+        let n = columns(width, subviews), cell = max(0, (width - CGFloat(n - 1) * spacing) / CGFloat(n))
+        let heights = stride(from: 0, to: subviews.count, by: n).map { start in
+            subviews[start..<min(start + n, subviews.count)].map { $0.sizeThatFits(ProposedViewSize(width: cell, height: nil)).height }.max() ?? 0
+        }
+        return (cell, n, heights)
+    }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let natural = subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? (natural + spacing) * CGFloat(subviews.count) - spacing
+        let heights = rows(width, subviews).heights
+        return CGSize(width: max(0, width), height: heights.reduce(0, +) + spacing * CGFloat(max(0, heights.count - 1)))
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let r = rows(bounds.width, subviews)
+        var y = bounds.minY
+        for (row, height) in r.heights.enumerated() {
+            for column in 0..<r.count where row * r.count + column < subviews.count {
+                subviews[row * r.count + column].place(at: CGPoint(x: bounds.minX + CGFloat(column) * (r.cell + spacing), y: y),
+                                                       proposal: ProposedViewSize(width: r.cell, height: height))
+            }
+            y += height + spacing
+        }
+    }
+}
+
 /// Wrapping layout for tags and legends.
 struct FlowLayout: Layout {
     var spacing: CGFloat = 6
