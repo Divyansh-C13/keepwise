@@ -70,7 +70,7 @@ enum Theme {
     // Type
 
     /// Text size chosen in Settings (or with ⌘+ / ⌘−): every font in the app is multiplied by this.
-    static let textSizes: [(name: String, scale: CGFloat)] = [("Standard", 1.0), ("Large", 1.15), ("Larger", 1.3), ("Largest", 1.5), ("200%", 2.0)]
+    static let textSizes: [(name: String, scale: CGFloat)] = [("Standard", 1.0), ("Large", 1.15), ("Larger", 1.3), ("Very Large", 1.5), ("Largest", 2.0)]
     @MainActor static var textSizeIndex: Int { TextScaleStore.shared.index }
     @MainActor static var scale: CGFloat { TextScaleStore.shared.scale }
     /// A point size, grown to the chosen text size.
@@ -402,6 +402,14 @@ struct ScaledButtonStyle: ButtonStyle {
                 .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.45)
                 .contentShape(RoundedRectangle(cornerRadius: 8))
         }
+    }
+}
+
+extension NSAlert {
+    /// Asks on the window it belongs to, so the rest of the app keeps running; a floating alert only if no window is open.
+    @MainActor func answer() async -> NSApplication.ModalResponse {
+        guard let window = NSApp.libraryWindow, window.attachedSheet == nil else { return runModal() }
+        return await beginSheetModal(for: window)
     }
 }
 

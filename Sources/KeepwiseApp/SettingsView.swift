@@ -221,11 +221,7 @@ struct AIProviderSettings: View {
 
     @ViewBuilder private var geminiSections: some View {
         @Bindable var store = store
-        Section {
-            if store.config.accounts.isEmpty {
-                Text("None yet. Get a free key from Google, then paste it below.")
-                    .font(.system(size: Theme.sz(12))).foregroundStyle(.secondary)
-            }
+        if !store.config.accounts.isEmpty { Section {
             ForEach($store.config.accounts) { $a in
                 let has = keyPresent[a.id] ?? false
                 ViewThatFits(in: .horizontal) {
@@ -275,7 +271,7 @@ struct AIProviderSettings: View {
         } footer: {
             Text("Each key has a free daily allowance. With several, Keepwise uses the one with the most left.")
                 .font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
-        }
+        } }
 
         Section("Add a free Gemini key") {
             TextField("Name", text: $newLabel, prompt: Text("e.g. Personal"))
@@ -564,6 +560,14 @@ struct AboutSettings: View {
     @State private var restoring: (url: URL, name: String, date: Date)?
     @State private var restoreStatus: String?
     @State private var lastSnapshot: String?
+
+    /// "2026-12-22" as people write it, with today and yesterday by name.
+    private static func day(_ stamp: String) -> String {
+        let read = DateFormatter(); read.locale = Locale(identifier: "en_US_POSIX"); read.dateFormat = "yyyy-MM-dd"
+        guard let d = read.date(from: stamp) else { return stamp }
+        let show = DateFormatter(); show.dateStyle = .medium; show.doesRelativeDateFormatting = true
+        return show.string(from: d)
+    }
     @State private var checkingBackup = false
     @AppStorage("restoreOnLaunch." + Keepwise.defaultDatabaseURL.path) private var pendingRestore = ""
 
@@ -596,7 +600,7 @@ struct AboutSettings: View {
             }
 
             Section {
-                LabeledContent("Last snapshot") { Text(lastSnapshot ?? "Not yet (made once a day)").foregroundStyle(.secondary) }
+                LabeledContent("Last snapshot") { Text(lastSnapshot.map(Self.day) ?? "Not yet (made once a day)").foregroundStyle(.secondary) }
                 LabeledContent("Also copy it to") {
                     ViewThatFits(in: .horizontal) {
                         HStack {
@@ -626,7 +630,7 @@ struct AboutSettings: View {
             } header: {
                 Text("Daily snapshot")
             } footer: {
-                Text("Once a day Keepwise keeps a copy of your library (choices, AI results, people), the newest 7 days. Choose a folder that Google Drive or iDrive backs up, and a copy also leaves this Mac. Your photos are not copied, only the library.")
+                Text("Once a day Keepwise saves a copy of your library: choices, AI results and people, not the photos themselves. The newest 7 are kept. Choose a folder that iCloud Drive, Google Drive or another backup covers to have a copy outside this Mac too.")
                     .font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
             }
 

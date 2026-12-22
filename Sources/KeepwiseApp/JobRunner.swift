@@ -206,10 +206,10 @@ final class JobRunner {
                     running = false; networkJob = false; title = ""; detail = ""; startedAt = nil
                     let ask = NSAlert()
                     ask.messageText = "Set up cloud AI?"
-                    ask.informativeText = "Keepwise already finds copies, similar photos, blurry shots and old files on this Mac. Cloud AI can also describe photos, so you can search for what is in them, and give better suggestions.\n\nIt needs your own key: Google Gemini has a free one, Claude charges a little per photo. Nothing is sent until you confirm."
+                    ask.informativeText = "Keepwise already finds copies, similar shots and problem photos on this Mac, without AI.\n\nCloud AI adds descriptions and better suggestions. It needs your own Claude or Gemini key, and you choose what is sent."
                     ask.addButton(withTitle: "Open Settings…")
                     ask.addButton(withTitle: "Not Now")
-                    if ask.runModal() == .alertFirstButtonReturn { NotificationCenter.default.post(name: .openAISettings, object: nil) }
+                    if await ask.answer() == .alertFirstButtonReturn { NotificationCenter.default.post(name: .openAISettings, object: nil) }
                     return
                 }
                 let (eligible, excluded) = try await store.reader.aiSelection(query: query, folder: folder, selected: paths, whole: whole, hidden: hidden)
@@ -223,10 +223,11 @@ final class JobRunner {
                         ? String(format: "Uses your paid Claude account (daily limit $%.2f).", config.claudeDailyBudget)
                         : "Uses your paid Claude account (no daily limit set).")
                     : "Uses your free Gemini daily quota (no charges on free keys)."
-                alert.informativeText = "\(scope)\n\(excluded.formatted()) skipped (already checked, private, or duplicates). Previews or text may include visible details, filenames, dates, camera, places and names from Google Photos. Text masking is limited.\n\(costLine)"
+                alert.informativeText = "\(scope)\n\nEach file is sent as a small preview or its text, with its name, date, camera and place, and names from Google Photos. Previews can show faces and writing; masking of text is limited. Private files are never sent.\n\n\(costLine)"
+                    + (excluded > 0 ? "\n\n\(excluded.fileCountText) left out: already checked, private or copies." : "")
                 alert.addButton(withTitle: "Cancel")
                 alert.addButton(withTitle: "Send to \(provider)")
-                guard alert.runModal() == .alertSecondButtonReturn else { finish("Cancelled. Nothing sent.", store, .stopped); return }
+                guard await alert.answer() == .alertSecondButtonReturn else { finish("Cancelled. Nothing sent.", store, .stopped); return }
                 send(store: store, paths: eligible, force: paths != nil, describe: describe, config: config, provider: provider)
             } catch is CancellationError { finish("Cancelled. Nothing sent.", store, .stopped) }
             catch { finish("Could not prepare analysis: \(error)", store, .failed) }
