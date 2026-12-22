@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **What’s in This Folder…** (right-click a folder, or use the link in the folder bar): mark it as personal, a project, samples, papers or downloads, describe it in your own words, and optionally never send its files to AI. It covers the folders inside. Projects, samples and papers are never suggested for cleanup and stay out of best moments, People and the kept-photos export; search and AI use your description. Keepwise asks when a folder looks like a project. Also `keepwise folder describe` and the `describe_folder` tool for Claude.
 - Automatic updates: Keepwise checks once a day, shows when a new version is out with what changed, verifies the download, and installs it when you quit or choose Restart to Update. **Check for Updates…** is in the Keepwise menu, and both steps can be turned off in Settings.
 - Several Claude API keys, each with its own name and optional daily limit. When one is rate limited, out of credit or at its limit, Keepwise carries on with the next.
 - **AI Usage** window: files checked, tokens and cost per day, by key or by model, with what is left of each limit.

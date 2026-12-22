@@ -319,6 +319,7 @@ func call(_ name: String, _ a: Object, progress: RequestProgress) async throws -
 
     case "folders":
         let reviews = try db.folderReviews()
+        let notes = (try? db.folderNotes()) ?? FolderNotes()     // a library opened read-only may be from before them
         let under = (a["under"] as? String).map(expand)
         var rows: [[String: Any]] = []
         for s in try db.folderStats() {
@@ -327,11 +328,24 @@ func call(_ name: String, _ a: Object, progress: RequestProgress) async throws -
             if a["only_unreviewed"] as? Bool == true, r != nil { continue }
             var row: [String: Any] = ["folder": s.path, "files": s.files, "bytes": s.bytes, "to_decide": s.toDecide, "reviewed": r != nil]
             if let r { row["reviewed_at"] = r.reviewedAt; row["new_since_review"] = s.newSinceReview }
+            if let p = notes.purpose(of: s.path) { row["type"] = p.rawValue }
+            if let about = notes.about(s.path) { row["about"] = about }
+            if notes.aiOff(s.path) { row["ai_off"] = true }
             rows.append(row)
         }
         let done = rows.filter { $0["reviewed"] as? Bool == true }.count
         let page = Page(a, defaultLimit: 100)
         return page.result(rows.count, ["folders": Array(rows.dropFirst(page.offset).prefix(page.limit)), "reviewed": done, "total": rows.count])
+
+    case "describe_folder":
+        guard let rawF = a["folder"] as? String else { return toolError("folder is required") }
+        let f = expand(rawF)
+        let old = try db.folderNotes()[f] ?? FolderNote(path: f)
+        let note = FolderNote(path: f, purpose: a.keys.contains("type") ? (a["type"] as? String).flatMap(FolderPurpose.init(rawValue:)) : old.purpose,
+                              about: a["about"] as? String ?? old.about, aiOff: a["ai_off"] as? Bool ?? old.aiOff)
+        try db.describeFolder(note, config: AppConfig.load())
+        let now = try db.folderNotes()
+        return json(["folder": f, "type": now.purpose(of: f)?.rawValue ?? NSNull(), "about": now.about(f) ?? "", "ai_off": now.aiOff(f)])
 
     case "mark_folder_reviewed":
         guard let rawF = a["folder"] as? String else { return toolError("folder is required") }

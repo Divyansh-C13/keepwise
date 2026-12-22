@@ -307,6 +307,12 @@ public final class Database {
             choices TEXT NOT NULL,         -- your verdict, note, tags and people, as JSON
             first_seen REAL, removed_at REAL,
             PRIMARY KEY(content_id, filename));
+        CREATE TABLE IF NOT EXISTS folder_notes(
+            path TEXT PRIMARY KEY,         -- a folder you described; covers the folders inside it too
+            purpose TEXT,                  -- FolderPurpose
+            about TEXT NOT NULL DEFAULT '',
+            ai_off INTEGER NOT NULL DEFAULT 0,  -- 1: never sent to an AI provider
+            changed REAL);
         CREATE TABLE IF NOT EXISTS added_folders(
             path TEXT PRIMARY KEY,         -- a folder you added, on any kind of drive
             left_out INTEGER NOT NULL DEFAULT 0);  -- 1: a folder inside one, taken out with Remove from Library

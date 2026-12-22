@@ -30,6 +30,7 @@ public enum DuplicateFinder {
                 best: (r["best_of_group"] as? Int64).map { $0 != 0 })
         }
         let fm = FileManager.default
+        let notes = try db.folderNotes()
 
         // Exact: among files still on disk, the first (by date, then name) of each content id is the original.
         // Never grouped: empty hashes (unreadable), empty files (every 0-byte file has the same hash), missing or
@@ -47,10 +48,17 @@ public enum DuplicateFinder {
         for (_, group) in bySha where group.count > 1 {
             // Prefer curated folders over Downloads/WhatsApp/Sent when picking the surviving original.
             let found = group.filter { fm.fileExists(atPath: $0.path) && !CloudPlaceholder.isDataless(URL(fileURLWithPath: $0.path)) }
+            // A project's copy never outranks the family's own photo, but does outrank a stray download.
             func rank(_ r: Row) -> Int {
+                switch notes.isEmpty ? nil : notes.purpose(of: (r.path as NSString).deletingLastPathComponent) {
+                case .personal: return 0
+                case .project, .samples, .papers: return 2
+                case .downloads: return 3
+                case nil: break
+                }
                 let p = r.path.lowercased()
-                if p.contains("/sent/") { return 3 }
-                if p.contains("/downloads/") { return 2 }
+                if p.contains("/sent/") { return 4 }
+                if p.contains("/downloads/") { return 3 }
                 if p.contains("whatsapp") { return 1 }
                 return 0
             }
@@ -88,7 +96,7 @@ public enum DuplicateFinder {
         summary.exactDuplicateFiles = exactOf.count
 
         // Near: compare photos captured within ±1 day of each other (undated ones by folder).
-        struct Item { let path: String; let folder: String; let time: Double?; let fp: VNFeaturePrintObservation }
+        struct Item { let path: String; let folder: String; let world: String; let time: Double?; let fp: VNFeaturePrintObservation }
         let iso = ISO8601DateFormatter()
         let photoDates = Dictionary(rows.filter { $0.kind == "photo" && !$0.gone && exactOf[$0.path] == nil }.map { ($0.path, $0.date) },
                                     uniquingKeysWith: { a, _ in a })
@@ -96,7 +104,8 @@ public enum DuplicateFinder {
         for r in try db.query("SELECT m.path, m.folder, p.featureprint FROM media m JOIN cache.prints p ON p.content_id = m.sha256 WHERE m.kind='photo' AND (m.missing IS NULL OR m.missing=0) AND m.moved_to IS NULL") {
             guard let p = r["path"] as? String, let date = photoDates[p],
                   let d = r["featureprint"] as? Data, !d.isEmpty, let fp = VisionAnalyzer.unarchiveFeaturePrint(d) else { continue }
-            items.append(Item(path: p, folder: r["folder"] as? String ?? "", time: date.flatMap { iso.date(from: $0) }?.timeIntervalSince1970, fp: fp))
+            let folder = r["folder"] as? String ?? ""
+            items.append(Item(path: p, folder: folder, world: notes.world(folder), time: date.flatMap { iso.date(from: $0) }?.timeIntervalSince1970, fp: fp))
         }
         items.sort { ($0.time ?? 0, $0.path) < ($1.time ?? 0, $1.path) }
         var parent = Array(0..<items.count)
@@ -110,7 +119,7 @@ public enum DuplicateFinder {
                     for y in (x + 1)..<a.count {
                         let j = a[y]
                         comparisons += 1
-                        if let dist = VisionAnalyzer.distance(items[i].fp, items[j].fp), dist < threshold {
+                        if items[i].world == items[j].world, let dist = VisionAnalyzer.distance(items[i].fp, items[j].fp), dist < threshold {
                             let ri = find(i), rj = find(j); if ri != rj { parent[rj] = ri }
                         }
                     }
@@ -120,7 +129,7 @@ public enum DuplicateFinder {
                     if x % 32 == 0 { try Task.checkCancellation() }
                     for j in b {
                         comparisons += 1
-                        if let dist = VisionAnalyzer.distance(items[i].fp, items[j].fp), dist < threshold {
+                        if items[i].world == items[j].world, let dist = VisionAnalyzer.distance(items[i].fp, items[j].fp), dist < threshold {
                             let ri = find(i), rj = find(j); if ri != rj { parent[rj] = ri }
                         }
                     }

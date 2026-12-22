@@ -159,9 +159,11 @@ actor LibraryReader {
     func useListIndex() throws { try db.setListing(FolderScope.literalCondition(folder: scope, hiding: hiding)) }
 
     /// Folder tree numbers (whole library) and which folders you've reviewed.
-    func folderState() throws -> ([FolderStat], [String: FolderReview]) {
-        (try db.folderStats(), try db.folderReviews())
+    func folderState() throws -> ([FolderStat], [String: FolderReview], FolderNotes) {
+        (try db.folderStats(), try db.folderReviews(), try db.folderNotes())
     }
+
+    func fileTypes(in folder: String) throws -> [String: Int] { try db.fileTypes(in: folder) }
 
     /// Undecided "review" files under a folder (for "mark reviewed and keep the rest").
     func undecidedReview(in folder: String, excluding hidden: [String]) throws -> [String] {
@@ -549,7 +551,7 @@ actor LibraryReader {
 
     // MARK: overview
 
-    func overview() -> OverviewData { timed("overview") { db.stoppingWhenCancelled { OverviewData.load(db) } } }
+    func overview() -> OverviewData { timed("overview") { db.stoppingWhenCancelled { OverviewData.load(db, scope: scope) } } }
 
     /// Which cameras took them (sampled; only asked for when Library details is open).
     func cameras() -> (list: [(String, Int)], sampled: Bool) {
@@ -573,10 +575,12 @@ actor LibraryReader {
             cards.append(CleanupCard(source: .safeToClear, title: "Suggested cleanup", detail: "Review these suggestions before deciding what to move.",
                                      symbol: "sparkles", count: n, bytes: facets.bytes[.safeToClear] ?? 0, samples: samples(c, a), filter: .safeToClear))
         }
-        if let n = facets.counts[.verdict(.duplicate)], n > 0 {
+        // Only copies that may go: one you kept, or one in a project folder, is no cleanup suggestion.
+        let copies = (try? db.query("SELECT COUNT(*) n, SUM(size_bytes) b FROM listing WHERE verdict='duplicate' AND \(LibraryFilter.inPlace)"))?.first
+        if let n = (copies?["n"] as? Int64).map(Int.init), n > 0 {
             cards.append(CleanupCard(source: .duplicates, title: "Exact copies", detail: "Keepwise verifies each original again before moving a copy.",
-                                     symbol: "square.on.square", count: n, bytes: facets.bytes[.verdict(.duplicate)] ?? 0,
-                                     samples: samples("exact_dup_of IS NOT NULL"), filter: .verdict(.duplicate)))
+                                     symbol: "square.on.square", count: n, bytes: copies?["b"] as? Int64 ?? 0,
+                                     samples: samples("verdict='duplicate'"), filter: .verdict(.duplicate)))
         }
         for (k, v) in facets.openIssues.sorted(by: { $0.value.1 > $1.value.1 }) where v.0 > 0 && k != .whatsapp && k != .screenshot && k != .duplicate {
             cards.append(CleanupCard(source: .issue(k), title: k.title, detail: k.cleanupDetail, symbol: k.symbol, count: v.0, bytes: v.1,

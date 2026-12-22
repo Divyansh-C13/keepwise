@@ -347,6 +347,10 @@ extension String {
 extension MediaRecord {
     /// Plain-language explanation of the AI verdict, built from the stored decision probabilities.
     var verdictExplanation: String? {
+        if let p = folderPurpose, (ai?.decision != nil ? ai?.verdictReasons : autoReasons)?.first?.hasPrefix("in a folder you marked") == true {
+            return p == .downloads ? "Suggested for cleanup because you marked this folder “\(p.title)” and nobody was found in the picture."
+                : "Kept because you marked this folder “\(p.title)”."
+        }
         if !kind.isVisualMedia {
             var reasons = ai?.decision != nil ? (ai?.verdictReasons ?? []) : (autoReasons ?? [])
             reasons = reasons.filter { !$0.hasPrefix("“") }

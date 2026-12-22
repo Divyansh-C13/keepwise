@@ -92,7 +92,9 @@ public final class AIPipeline {
             recs = recs.filter { r in !r.issues.contains { [.empty, .temporary].contains($0.kind) } }
         }
         // Never sent: sensitive files (secrets, other people's data), files gone from disk, files Keepwise moved away.
-        recs = recs.filter(Self.maySend)
+        // The folders you keep away from AI are read from their own table, so a new choice counts at once.
+        let notes = try db.folderNotes()
+        recs = recs.filter { Self.maySend($0) && !notes.aiOff($0.folder) }
         if options.reverse { recs.reverse() }
         if let l = options.limit { recs = Array(recs.prefix(l)) }
         // Re-analysing may replace earlier Gemini results, so keep a copy first.
@@ -120,6 +122,12 @@ public final class AIPipeline {
                 // Another run (the app, or a second CLI run on the other provider) may have checked it since we
                 // listed it: skip it rather than pay for it twice.
                 while !options.force && r.ai == nil, let now = try? db.record(path: r.path), now.ai != nil {
+                    p.done += 1; p.skipped += 1
+                    guard let next = it.next() else { progress(p); return false }
+                    r = next
+                }
+                // Told to keep a folder away from AI while this runs: its files are left out from here on.
+                while let now = try? db.folderNotes(), now.aiOff(r.folder) {
                     p.done += 1; p.skipped += 1
                     guard let next = it.next() else { progress(p); return false }
                     r = next
@@ -477,6 +485,7 @@ public final class AIPipeline {
 
     /// SQL for rows that may go to AI at all.
     public static let sendableSQL = "(sensitive IS NULL OR sensitive=0) AND (missing IS NULL OR missing=0) AND moved_to IS NULL"
+        + " AND json_extract(record, '$.aiOff') IS NULL"
         + " AND (unit IS NULL OR unit='package') AND sha256 NOT LIKE 'cloud:%'"
         + " AND (kind != 'text' OR lower(json_extract(record, '$.ext')) IN (" + SecretScan.proseTextExts.sorted().map { "'\($0)'" }.joined(separator: ",") + "))"
 
@@ -488,7 +497,7 @@ public final class AIPipeline {
         return "\(base) AND analyzed_at IS NULL AND exact_dup_of IS NULL AND (issues IS NULL OR ((','||issues||',') NOT LIKE '%,empty,%' AND (','||issues||',') NOT LIKE '%,temporary,%'))"
     }
 
-    /// Never sent: sensitive files, files gone or moved, folder units (except document packages), online-only
+    /// Never sent: sensitive files, folders you keep away from AI, files gone or moved, folder units (except document packages), online-only
     /// placeholders (reading them would download them) and password-locked PDFs.
     public static func eligibleForCheck(_ r: MediaRecord, recheck: Bool) -> Bool {
         maySend(r) && r.kind.aiReadable && (recheck || (r.ai == nil && r.exactDuplicateOf == nil
@@ -496,7 +505,7 @@ public final class AIPipeline {
     }
 
     static func maySend(_ r: MediaRecord) -> Bool {
-        r.sensitive != true && r.missing != true && r.movedTo == nil && (r.unit == nil || r.unit == "package")
+        r.sensitive != true && r.aiOff != true && r.missing != true && r.movedTo == nil && (r.unit == nil || r.unit == "package")
             && !r.sha256.hasPrefix("cloud:") && r.content?.locked != true
             && (r.kind != .text || SecretScan.proseTextExts.contains(r.ext))   // code, config, logs, data: sorted on this Mac
             && SecretScan.reason(for: r) == nil                                  // today's privacy rules, even for old rows

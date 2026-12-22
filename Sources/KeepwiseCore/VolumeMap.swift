@@ -96,7 +96,7 @@ package enum VolumeMap {
             UPDATE media SET record = json_set(record, '$.newerVersion', \(moved("json_extract(record, '$.newerVersion')")))
             WHERE \(inside("json_extract(record, '$.newerVersion')"))
             """, [to, from])
-            for table in ["embeddings", "daily_reviews", "folder_reviews", "added_folders"] {
+            for table in ["embeddings", "daily_reviews", "folder_reviews", "folder_notes", "added_folders"] {
                 try db.run("UPDATE OR REPLACE \(table) SET path = \(moved("path")) WHERE \(inside("path"))", [to, from])
             }
             try db.run("UPDATE decision_history SET path = \(moved("path")) WHERE \(inside("path"))", [to, from])
