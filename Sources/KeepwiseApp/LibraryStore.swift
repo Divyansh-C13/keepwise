@@ -750,6 +750,12 @@ final class LibraryStore {
         if let n = nextUnreviewedFolder(after: scopeFolder) {
             if filter == .newFiles && folderReviews[n] == nil { filter = .all }
             scopeFolder = n
+            // Show in the sidebar where that is.
+            var level = folderTree
+            while let f = level.first(where: { $0.path != n && FolderScope.isInside(n, $0.path) }) {
+                setFolderOpen(f.path, true)
+                level = f.children
+            }
         }
         else { toast = Toast(text: "Every folder is reviewed") }
     }
