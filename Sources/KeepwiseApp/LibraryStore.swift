@@ -614,22 +614,20 @@ final class LibraryStore {
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = "Remove “\(name)” from Keepwise?"
-            var text = "\(files.fileCountText) in this folder will leave Keepwise's lists."
-            text += "\n\nThe files themselves are not touched. They stay where they are."
-            text += "\n\nNothing is lost: if you add this folder again, its AI results, your choices, tags and reviewed marks come back, with no new AI cost."
-            if moved > 0 { text += "\n\n\(moved.fileCountText) in a Keepwise cleanup folder stay listed, so you can still put them back." }
+            var text = "\(files.fileCountText) will leave Keepwise’s lists. The files themselves stay where they are.\n\nAdd the folder again any time and your choices, tags and AI results come back."
+            if moved > 0 { text += "\n\n\(moved.fileCountText) you moved to Cleanup stay listed, so you can still put them back." }
             alert.informativeText = text
             alert.addButton(withTitle: "Remove from Library")
             alert.addButton(withTitle: "Cancel")
             alert.buttons.first?.hasDestructiveAction = true
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            guard await alert.answer() == .alertFirstButtonReturn else { return }
             do {
-                let result = try await writer.removeFromLibrary(folder)
+                _ = try await writer.removeFromLibrary(folder)
                 if let s = scopeFolder, FolderScope.isInside(s, folder) { scopeFolder = nil }
                 var sel = folderSelection
                 sel.hidden = sel.hidden.filter { !FolderScope.isInside($0, folder) }
                 folderSelection = sel
-                showToast("Removed “\(name)” from the library (\(result.removed.fileCountText)). Nothing on disk was touched; add it again any time to get everything back.")
+                showToast("Removed “\(name)” from Keepwise. Its files are still where they were.")
                 applyScope()
                 refreshCounts()
             } catch { lastError = "\(error)" }
