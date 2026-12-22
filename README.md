@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/walkthrough.gif" width="900" alt="Keepwise walkthrough: cleanup suggestions, folder review, reasons for each suggestion, exact copies, documents and leftover downloads">
+  <img src="docs/images/walkthrough.gif" width="900" alt="Keepwise walkthrough: Home with cleanup suggestions, exact copies, reviewing a photo, similar shots, and comparing them side by side">
 </p>
 
 Keepwise is a native macOS app for the folders nobody wants to sort: phone backups, old laptops, WhatsApp dumps, restored drives. It looks at every photo, video and file, groups copies and near-copies, and suggests what to keep and what to clean up, with a short reason you can check. Most of the work happens on your Mac. Cloud AI is optional.
@@ -46,11 +46,16 @@ See [SECURITY.md](SECURITY.md) for details and how to report a problem.
 ## Screenshots
 
 <p align="center">
-  <img src="docs/images/home.png" width="49%" alt="Home: cleanup suggestions, exact copies and installers">
-  <img src="docs/images/details.png" width="49%" alt="A blurry photo with the reason it is suggested for cleanup">
+  <img src="docs/images/home.png" width="49%" alt="Home: what is left to review, and cleanup suggestions with the space each one frees">
+  <img src="docs/images/details.png" width="49%" alt="Exact copies, with the reason one is suggested and a link to its original">
 </p>
 <p align="center">
-  <img src="docs/images/docs.png" width="60%" alt="Documents recognised as insurance, utility bill and rent agreement">
+  <img src="docs/images/review.png" width="49%" alt="Review: one photo at a time, with Keep, Decide Later, Mark for Cleanup and Document buttons">
+  <img src="docs/images/compare.png" width="49%" alt="Compare: four similar shots side by side, with the suggested best marked">
+</p>
+<p align="center">
+  <img src="docs/images/usage.png" width="60%" alt="AI Usage: cost per day, daily limits and tokens for each Claude key">
+  <br><em>AI Usage, for people who turn on cloud AI (sample figures)</em>
 </p>
 
 <sub>Screenshots use a sample library: free stock photos from <a href="https://unsplash.com">Unsplash</a> (via <a href="https://picsum.photos">Lorem Picsum</a>) and made-up documents.</sub>
