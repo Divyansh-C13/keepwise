@@ -274,10 +274,8 @@ actor LibraryReader {
     func reviewQueue(_ q: ItemQuery, saved: String?, batch: Int?) throws -> (paths: [String], start: Int, following: String?) {
         guard let (clause, args) = try whereClause(q) else { return ([], 0, nil) }
         let all = try list("path", where: clause, args, orderBy: q.orderBy).compactMap { $0["path"] as? String }
-        let start = ReviewPosition.start(all, saved: saved)
-        guard let batch else { return (all, start, nil) }
-        let end = min(all.count, start + batch)
-        return (Array(all[start..<end]), 0, end < all.count ? all[end] : nil)
+        guard let batch else { return (all, ReviewPosition.start(all, saved: saved), nil) }
+        return ReviewPosition.batch(all, saved: saved, size: batch)
     }
 
     /// The given paths that are still in place (not moved out by Keepwise, not missing).
@@ -682,7 +680,7 @@ actor LibraryWriter {
     /// Returns the previous values (for undo).
     @discardableResult
     func restore(_ verdicts: [String: Verdict?], preservingChoices: Bool = false, comparison: (winner: MediaRecord, records: [MediaRecord])? = nil, progress: (@Sendable (Int, Int) -> Void)? = nil) throws -> [String: Verdict?] {
-        // One file (the triage case): write verdict, clear stale priority, and record learning.
+        // One file (the triage case): write verdict and record learning.
         if !preservingChoices && comparison == nil, verdicts.count == 1, let (p, v) = verdicts.first {
             var before: MediaRecord?
             try db.transaction {
@@ -690,7 +688,6 @@ actor LibraryWriter {
                 before = r
                 try db.logChoice(r, v)
                 r.userVerdict = v
-                if v != nil { r.scores?.priority = nil }
                 try db.upsert(r, featurePrint: nil)
             }
             guard let before else { return [:] }
@@ -734,7 +731,6 @@ actor LibraryWriter {
                 try db.logChoice(r, v)
                 befores.append((r, v))
                 r.userVerdict = v
-                if v != nil { r.scores?.priority = nil }
                 try db.upsert(r, featurePrint: nil)
                 if index % 100 == 0 || index + 1 == verdicts.count { progress?(index + 1, verdicts.count) }
             }

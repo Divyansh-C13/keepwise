@@ -56,6 +56,28 @@ func polishChecks() async throws {
     try wholeGroupMoveChecks()
     undoStepChecks()
     unplayableVideoChecks()
+    reviewPlaceChecks()
+}
+
+/// Taking a choice back puts the file where it was in To Review, and a batch near the end carries on from the top.
+private func reviewPlaceChecks() {
+    let b = ReviewPosition.batch(["a", "b", "c", "d"], saved: "d", size: 3)
+    check(b.paths == ["d", "a", "b"] && b.start == 0 && b.following == "c")
+    check(ReviewPosition.batch(["a", "b"], saved: nil, size: 10).paths == ["a", "b"])
+    check(ReviewPosition.batch([], saved: "x", size: 10).paths.isEmpty)
+
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("kw-place-\(UUID().uuidString)")
+    try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let db = try! Database(url: dir.appendingPathComponent("l.sqlite"))
+    var r = MediaRecord(file: URL(fileURLWithPath: "/p/a.jpg"), kind: .photo, digest: "abc", size: 9)
+    r.scores = FileScores(); r.scores?.priority = 0.4
+    try! db.upsert(r, featurePrint: nil)
+    func priority() -> Double? { (try! db.query("SELECT priority FROM media WHERE path='/p/a.jpg'").first?["priority"]) as? Double }
+    check(try! db.saveReviewedChoice(path: r.path, digest: "abc", expected: nil, choice: .keep, together: false))
+    check(priority() == nil)
+    check(try! db.saveReviewedChoice(path: r.path, digest: "abc", expected: .keep, choice: nil, together: false))
+    check(priority() == 0.4)
 }
 
 /// A video macOS has no player for is explained as that, and is neither a failed read nor "damaged".

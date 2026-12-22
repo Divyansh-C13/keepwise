@@ -585,7 +585,7 @@ public final class Database {
               suggested.isEmpty ? nil : suggested, tags.isEmpty ? nil : tags, issues.isEmpty ? nil : issues,
               isProtected, r.bestOfGroup, r.fileModified?.timeIntervalSince1970, r.missing == true ? 1 : nil,
               r.movedTo, r.unit, r.sensitive == true ? 1 : nil, r.docClass, r.expires.map(Self.isoString),
-              r.scores?.keep, r.scores?.relevance, r.scores?.priority, r.origin?.lastUsed.map(Self.isoString),
+              r.scores?.keep, r.scores?.relevance, r.userVerdict == nil ? r.scores?.priority : nil, r.origin?.lastUsed.map(Self.isoString),
               r.missing == true ? Date().timeIntervalSince1970 : nil])
         if let featurePrint, !featurePrint.isEmpty, Self.isContentID(r.sha256) {
             try run("INSERT OR REPLACE INTO cache.prints(content_id, featureprint) VALUES(?,?)", [r.sha256, featurePrint])

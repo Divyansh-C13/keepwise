@@ -176,10 +176,11 @@ public enum Scores {
             reasons.append(ByteCountFormatter.string(fromByteCount: r.sizeBytes, countStyle: .file))
         }
 
-        // Priority for the review queue: uncertain × big × part of a big similar group.
+        // Priority for the review queue: uncertain × big × part of a big similar group. Worked out for decided files
+        // too: the list hides it while a choice stands, and taking the choice back puts the file where it was.
         let group = ctx.groupSizes[groupKey(r)] ?? 1
         var priority = 0.0
-        if r.userVerdict == nil && r.missing != true && r.movedTo == nil {
+        if r.missing != true && r.movedTo == nil {
             let mb = Double(r.sizeBytes) / 1_048_576
             let raw = (1 - abs(2 * keep - 1)) * sqrt(max(mb, 0.05)) * (1 + log2(Double(max(1, group))))
             priority = raw / (raw + 10)        // monotone squash into 0…1 (ordering is what matters)

@@ -77,7 +77,6 @@ extension Database {
             before = r
             try logChoice(r, choice)
             r.userVerdict = choice
-            if choice != nil { r.scores?.priority = nil }
             try upsert(r, featurePrint: nil)
         }
         guard let before else { return false }
