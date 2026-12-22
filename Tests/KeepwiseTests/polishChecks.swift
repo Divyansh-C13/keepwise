@@ -53,6 +53,27 @@ func polishChecks() async throws {
     dateRangeChecks()
     try await cleanupFolderChecks()
     try await addedFolderChecks()
+    try wholeGroupMoveChecks()
+}
+
+/// Moving a whole list leaves what Keepwise suggests keeping; picking that file by hand still moves it.
+private func wholeGroupMoveChecks() throws {
+    try withScratchFolder { root in
+        let db = try Database(url: root.appendingPathComponent("group.sqlite"))
+        var paths: [String] = []
+        for (name, v) in [("keep.mov", Verdict.keep), ("junk.mov", .junk), ("unsure.mov", .review)] {
+            let f = root.appendingPathComponent(name)
+            try Data(name.utf8).write(to: f)
+            var r = MediaRecord(file: f, kind: .video, digest: Hashing.fullSHA256(f)!, size: Int64(name.utf8.count))
+            r.autoVerdict = v
+            try db.upsert(r, featurePrint: nil)
+            paths.append(f.path)
+        }
+        func names(_ p: [String]) -> [String] { p.map { ($0 as NSString).lastPathComponent }.sorted() }
+        let group = try LibraryActions.partition(paths, db: db, wholeGroup: true)
+        check(names(group.movable) == ["junk.mov", "unsure.mov"] && names(group.skipped.map(\.path)) == ["keep.mov"])
+        check(try LibraryActions.partition([paths[0]], db: db, destination: nil).movable.count == 1)
+    }
 }
 
 /// Cleanup goes to the drive the files are on, and what was moved there never comes back as new files.

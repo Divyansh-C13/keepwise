@@ -185,8 +185,10 @@ public enum LibraryActions {
     /// An exact copy may go only if its original stays: still on disk, not missing or moved, not in this
     /// batch, and verified byte-identical with a full SHA-256.
     /// Never offered: files Keepwise already moved, files missing from disk, files already inside `destination`.
+    /// `wholeGroup`: the files come from a list as a whole, not picked one by one, so any that Keepwise itself
+    /// suggests keeping stay (a copy may still go: its original is what stays).
     public static func partition(_ paths: [String], db: Database, destination: URL? = nil,
-                                 captureFingerprints: Bool = false) throws -> Partition {
+                                 captureFingerprints: Bool = false, wholeGroup: Bool = false) throws -> Partition {
         let normalizedBatch = Set(paths.flatMap { [URL(fileURLWithPath: $0).standardizedFileURL.path, Keepwise.canonicalPath($0)] })
         let fm = FileManager.default
         let dest = destination.map { Keepwise.canonicalPath($0.path) + "/" }
@@ -212,6 +214,9 @@ public enum LibraryActions {
             if let dest, (r.path + "/").hasPrefix(dest) { out.skipped.append(.init(path: r.path, reason: "already in the destination folder")); continue }
             if r.userVerdict == .keep {
                 out.skipped.append(.init(path: r.path, reason: "Marked Keep. Change your choice first to set it aside.")); continue
+            }
+            if wholeGroup, r.userVerdict == nil, r.autoVerdict == .keep, r.exactDuplicateOf == nil {
+                out.skipped.append(.init(path: r.path, reason: "Suggested as Keep. Select the file itself to move it.")); continue
             }
             if let dest, dest.hasPrefix(Keepwise.canonicalPath(r.path) + "/") {
                 out.skipped.append(.init(path: r.path, reason: "The destination is inside this folder.")); continue
