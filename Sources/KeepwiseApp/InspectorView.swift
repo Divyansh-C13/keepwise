@@ -111,7 +111,10 @@ struct RecordDetail: View {
                         Button("Compare Similar Shots…") { store.comparison = ComparisonRequest(paths: [record.path], group: group) }
                     }
                     verdictBlock
-                    if let by = record.protectedBy, !by.isEmpty { protectionBanner(by) }
+                    FolderNoteBanner(record: record)
+                    // The folder's own reason is in the banner above.
+                    let by = (record.protectedBy ?? []).filter { !["#project", "#samples", "#papers"].contains($0) || record.folderPurpose == nil }
+                    if !by.isEmpty { protectionBanner(by) }
                     if record.userVerdict == nil, record.effectiveVerdict != nil, let s = record.scores {
                         DisclosureGroup("Why this suggestion?") { WhyBlock(scores: s) }
                     }

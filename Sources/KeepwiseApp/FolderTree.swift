@@ -46,11 +46,13 @@ struct FolderNode: Identifiable, Equatable {
     var isReviewed: Bool { folders > 0 && reviewedFolders == folders }
     var isPartlyReviewed: Bool { reviewedFolders > 0 && reviewedFolders < folders }
 
-    /// Icon for the row: a drive, your home folder, a phone backup, or a plain folder.
+    /// Icon for the row: what you said it's for, or else a drive, your home folder, a phone backup or a plain folder.
     var symbol = "folder"
+    /// What you said this very folder is for (not one above it).
+    var purpose: FolderPurpose?
 
     /// Builds the tree from per-folder numbers, one row per real folder: drive → folder → subfolder → …
-    static func build(_ stats: [FolderStat], reviews: [String: FolderReview], added: Set<String> = []) -> [FolderNode] {
+    static func build(_ stats: [FolderStat], reviews: [String: FolderReview], added: Set<String> = [], notes: FolderNotes = FolderNotes()) -> [FolderNode] {
         guard !stats.isEmpty else { return [] }
         final class Trie {
             var kids: [String: Trie] = [:]
@@ -89,7 +91,9 @@ struct FolderNode: Identifiable, Equatable {
         }
         func node(_ t: Trie, path: String, label: String, symbol: String, isRoot: Bool) -> FolderNode {
             var n = FolderNode(path: path, label: label)
-            n.symbol = symbol
+            n.purpose = notes[path]?.purpose
+            // A drive still looks like a drive.
+            n.symbol = isRoot ? symbol : n.purpose?.symbol ?? symbol
             n.children = t.kids.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
                 .map { node(t.kids[$0]!, path: path == "/" ? "/" + $0 : path + "/" + $0, label: $0, symbol: icon($0), isRoot: false) }
             if let s = t.stat {
@@ -104,7 +108,7 @@ struct FolderNode: Identifiable, Equatable {
             }
             // Collapse empty single-child intermediate folders into joined path segments (e.g. "Archive / 2024 / Photos"),
             // while preserving root nodes (such as volume roots and Home) and explicitly added folders.
-            if !isRoot, !n.hasFiles, n.children.count == 1, !added.contains(n.path), var only = n.children.first {
+            if !isRoot, !n.hasFiles, n.children.count == 1, !added.contains(n.path), notes[n.path] == nil, var only = n.children.first {
                 only.label = n.label + " / " + only.label
                 return only
             }
@@ -275,6 +279,8 @@ struct FolderRow: View {
             Button("Show Only This Folder") { store.scopeFolder = node.path }
             Button(tick == .off ? "Tick (Show This Folder)" : "Untick (Hide This Folder)") { store.toggleFolderTick(node.path) }
             Divider()
+            Button("What’s in This Folder…") { store.describing = FolderNoteRequest(path: node.path) }
+            Divider()
             if node.isReviewed {
                 Button("Mark as Not Reviewed") { store.unmarkFolderReviewed(node.path) }
             } else {
@@ -361,6 +367,8 @@ struct FolderRow: View {
 
     private var helpText: String {
         var s = node.path + "\n\(node.files.fileCountText)"
+        if let p = store.folderNotes.purpose(of: node.path) { s += "\n\(p.title)" }
+        if let about = store.folderNotes.about(node.path) { s += "\n“\(about)”" }
         if node.toDecide > 0 { s += ", \(node.toDecide.formatted()) to review" }
         if node.isReviewed, let d = node.lastReviewed { s += "\nReviewed \(FolderScopeBanner.day(d))" }
         else if node.isPartlyReviewed { s += "\n\(node.reviewedFolders) of \(node.folders) folders reviewed" }
@@ -428,6 +436,7 @@ struct FolderScopeBanner: View {
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 Text(subtitle(node, reviewed: reviewed)).font(.system(size: Theme.sz(12))).foregroundStyle(.secondary)
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                FolderNoteLine(folder: scope).padding(.top, 2)
             }
             .help(scope)
         }

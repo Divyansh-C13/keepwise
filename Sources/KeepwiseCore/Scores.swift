@@ -138,7 +138,8 @@ public enum Scores {
         let (J, jWhy) = junk(r, kinds: kinds, issues: issues)
 
         var aiTerm = 0.0
-        if let k = d?.keep {
+        // The AI is asked about a family archive: that says nothing about project files, samples or filed papers.
+        if let k = d?.keep, r.folderPurpose?.keepsEverything != true {
             let p = min(0.999, max(0.001, k))
             aiTerm = w.ai * min(w.aiClip, max(-w.aiClip, log(p / (1 - p))))
         }
@@ -262,6 +263,9 @@ public enum Scores {
         let wa = (r.heuristics?.whatsapp.score ?? 0) >= 0.5 || agent?.contains("whatsapp") == true
         let forward = kinds.contains(.forwarded) || kinds.contains(.promo) || kinds.contains(.meme)
             || (d?.forwarded ?? 0) >= 0.7 || ["meme_greeting", "forwarded_promo"].contains(d?.category ?? "")
+        if let p = r.folderPurpose, p.keepsEverything {
+            return (0.9, p == .papers ? "filed with your papers" : p == .project ? "part of your project" : "one of your samples")
+        }
         let publicMedia = ["art_wallpaper", "product_shopping", "software_installer"].contains(d?.category ?? "")
         let downloaded = isDownload(r)
         if let unit, buildUnits.contains(unit) { v = 0.05; why = "build output (can be rebuilt)" }

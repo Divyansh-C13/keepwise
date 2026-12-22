@@ -45,10 +45,12 @@ let tools: [[String: Any]] = [
      "inputSchema": schema(["paths": strList, "verdict": verdictEnum, "destination": str, "confirm": bool, "token": str, "dry_run_token": str, "include_protected": bool], required: ["destination"])],
     ["name": "tag_media", "description": "Add or remove your own tags on files (e.g. family, keep, important). Tags listed in protection settings stop a photo being junked or moved without asking. Verdicts are re-checked immediately (no API calls).",
      "inputSchema": schema(["paths": strList, "add": strList, "remove": strList], required: ["paths"])],
-    ["name": "folders", "description": "Every scanned folder with its file count, how many files are still to decide (review/junk/copies), whether you've marked it reviewed (and when), and files new since then. Work folder by folder: finish one, mark it reviewed, move to the next.",
+    ["name": "folders", "description": "Every scanned folder with its file count, how many files are still to decide (review/junk/copies), whether you've marked it reviewed (and when), files new since then, and what the user said it is for (type, about, ai_off). Work folder by folder: finish one, mark it reviewed, move to the next.",
      "inputSchema": schema(["under": str, "only_unreviewed": bool, "limit": pageSize, "offset": offset])],
     ["name": "mark_folder_reviewed", "description": "Mark a folder and all its subfolders as reviewed (reviewed=true, the default) or take the mark off (false). keep_rest=true also keeps every file there that is still to review, except those suggested for cleanup. Never moves files.",
      "inputSchema": schema(["folder": str, "reviewed": bool, "keep_rest": bool], required: ["folder"])],
+    ["name": "describe_folder", "description": "Record what a folder is for, as the user told you: type personal, project, samples, papers or downloads (null clears it), their own words (about), and ai_off=true to never send its files to an AI provider. Covers every folder inside unless one has its own type. In project, samples and papers folders nothing is suggested for cleanup; everything but personal stays out of family photos and people. Fields left out keep their value. Verdicts are re-checked (no API calls). Never guess the type yourself: ask the user.",
+     "inputSchema": schema(["folder": str, "type": ["type": ["string", "null"], "enum": FolderPurpose.allCases.map(\.rawValue) as [Any] + [NSNull()]], "about": str, "ai_off": bool], required: ["folder"])],
     ["name": "list_people", "description": "Everyone in the library — named people and unnamed face groups (ArcFace recognition, on-device) — with id, aliases, core-family flag, closeness tier (core/close/familiar/acquaintance/stranger), closeness 0-1, photo count, protection policy and whether their photos are protected. Also protected tags and behaviour.",
      "inputSchema": schema(["include_unnamed": bool, "limit": pageSize, "offset": offset])],
     ["name": "person_graph", "description": "Who appears with a person (name, alias or #id): shared photos, photos standing right beside each other, and tie weight, strongest first.",
@@ -170,6 +172,8 @@ func validationError(_ name: String, _ args: Object, schema: Object) -> String? 
         if args["merge_into"] != nil && args.count > 2 { return "Merge separately from other person changes." }
     case "set_protection":
         if args.isEmpty { return "Specify a protection change." }
+    case "describe_folder":
+        if args.count == 1 { return "Say what the folder is for: type, about or ai_off." }
     case "mark_folder_reviewed":
         if args["reviewed"] as? Bool == false && args["keep_rest"] as? Bool == true { return "Cannot keep remaining files when unmarking a folder." }
     default: break

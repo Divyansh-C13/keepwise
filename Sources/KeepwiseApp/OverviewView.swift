@@ -469,17 +469,19 @@ struct OverviewData {
     var span: String?
 
     /// Everything here comes from the list index, so the page loads quickly at any size.
-    static func load(_ db: Database) -> OverviewData {
+    static func load(_ db: Database, scope: String? = nil) -> OverviewData {
         var d = OverviewData()
         let iso = ISO8601DateFormatter()
         func ints(_ sql: String) -> [Int64] { ((try? db.query(sql)) ?? []).compactMap { $0["id"] as? Int64 } }
         func evenly(_ ids: [Int64], _ n: Int) -> [Int64] {
             ids.count <= n ? ids : stride(from: 0, to: ids.count, by: max(1, ids.count / n)).map { ids[$0] }
         }
-        // Best moments: the sharpest, most keepable photos of everything kept.
+        // Best moments: the sharpest, most keepable photos of everything kept. Samples and client work aren't yours
+        // to remember, unless you're looking at that very folder.
+        let personal = (try? db.folderNotes())?.personalCondition(viewing: scope) ?? "1=1"
         func photos(_ which: String) -> [[String: Any]] { (try? db.query("""
             SELECT path, filename, kind, verdict, title, best_date, place, ai_keep, ai_category, whatsapp, screenshot, near_dup_group, sha256
-            FROM listing WHERE \(which) AND kind='photo' AND sensitive IS NULL AND exact_dup_of IS NULL AND \(LibraryFilter.inPlace)
+            FROM listing WHERE \(which) AND \(personal) AND kind='photo' AND sensitive IS NULL AND exact_dup_of IS NULL AND \(LibraryFilter.inPlace)
             ORDER BY (COALESCE(ai_keep,0) * (1 + COALESCE(ai_quality,2)) + COALESCE(aesthetic,0)) DESC LIMIT 60
             """)) ?? [] }
         var rows = photos("verdict='keep'")

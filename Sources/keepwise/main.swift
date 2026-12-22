@@ -14,6 +14,7 @@ import KeepwiseCore
 //   keepwise show <file> [--db FILE]
 //   keepwise export <out.json | out.csv> [--overwrite] [--include-private] [--db FILE]
 //   keepwise folder reviewed|unreviewed <path> [--keep-rest]
+//   keepwise folder describe <path> [--type personal|project|samples|papers|downloads|none] [--about "…"] [--ai on|off]
 //   keepwise rank [--by priority|relevance|keep|size] [--asc] [--limit N] [--verdict X]
 //   keepwise queue [--limit N]            review queue grouped into clusters
 //   keepwise safe-to-clear [--paths]      junk with keep < 5%, not protected/sensitive, by reason
@@ -398,7 +399,7 @@ case "face-eval":
 case "folders":
     // keepwise folders [--todo]: every scanned folder, files, still to decide, reviewed or not.
     do {
-        let reviews = try db.folderReviews()
+        let reviews = try db.folderReviews(), notes = try db.folderNotes()
         let todoOnly = flag("--todo")
         var done = 0, total = 0
         for s in try db.folderStats() {
@@ -408,14 +409,31 @@ case "folders":
             if todoOnly && r != nil { continue }
             let mark = r == nil ? "  " : "✓ "
             let extra = r.map { "reviewed \($0.reviewedAt.prefix(10))" + (s.newSinceReview > 0 ? ", \(s.newSinceReview) new" : "") } ?? "\(s.toDecide) to decide"
-            print("\(mark)\(String(format: "%6d", s.files)) files  \(extra.padding(toLength: 26, withPad: " ", startingAt: 0))  \(s.path)")
+            print("\(mark)\(String(format: "%6d", s.files)) files  \(extra.padding(toLength: 26, withPad: " ", startingAt: 0))  \(s.path)\(notes.purpose(of: s.path).map { "  [\($0.rawValue)]" } ?? "")")
         }
         print("\(done) of \(total) folders reviewed")
     } catch { fail("\(error)") }
 
 case "folder":
     // keepwise folder reviewed|unreviewed <path> [--keep-rest]
+    // keepwise folder describe <path> [--type …] [--about "…"] [--ai on|off]: only what you give changes.
     let keepRest = flag("--keep-rest")
+    if args.first == "describe" {
+        let type = option("--type"), about = option("--about"), ai = option("--ai")
+        let types = FolderPurpose.allCases.map(\.rawValue)
+        guard args.count == 2, type.map({ ($0 == "none") || types.contains($0) }) ?? true, ai.map({ ["on", "off"].contains($0) }) ?? true else {
+            fail("usage: keepwise folder describe <path> [--type \(types.joined(separator: "|"))|none] [--about \"…\"] [--ai on|off]")
+        }
+        let path = expand(args[1])
+        do {
+            let old = try db.folderNotes()[path] ?? FolderNote(path: path)
+            let note = FolderNote(path: path, purpose: type.map(FolderPurpose.init(rawValue:)) ?? old.purpose, about: about ?? old.about, aiOff: ai.map { $0 == "off" } ?? old.aiOff)
+            try db.describeFolder(note, config: AppConfig.load())
+            let now = try db.folderNotes()
+            print("\(path): \(now.purpose(of: path)?.title ?? "no type")\(now.about(path).map { " — \($0)" } ?? "")\(now.aiOff(path) ? " — never sent to AI" : "")")
+        } catch { fail("\(error)") }
+        break
+    }
     guard args.count >= 2, ["reviewed", "unreviewed"].contains(args[0]) else { fail("usage: keepwise folder reviewed|unreviewed <path> [--keep-rest]") }
     let path = expand(args[1])
     do {

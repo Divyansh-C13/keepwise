@@ -42,7 +42,7 @@ struct ContentView: View {
         }
         let offline = store.offlineDrives
         let onDisk = FolderScope.literalCondition(folder: nil, hiding: Array(offline)) ?? "1=1"
-        query.extra = (together ? ScoreSQL.familyReview : (home ? ScoreSQL.homeReview : LibraryFilter.inPlace)) + " AND " + onDisk
+        query.extra = (together ? ScoreSQL.familyReview + " AND " + store.personalOnly : (home ? ScoreSQL.homeReview : LibraryFilter.inPlace)) + " AND " + onDisk
         preparingReview = true
         Task {
             defer { preparingReview = false }
@@ -225,6 +225,7 @@ struct ContentView: View {
         .sheet(isPresented: $showingPractice) { PracticeReview().environment(store).textSizeRoot() }
         .onReceive(NotificationCenter.default.publisher(for: .saveSearch)) { _ in nameSearch() }
         .onReceive(NotificationCenter.default.publisher(for: .practiceReview)) { _ in showingPractice = true }
+        .sheet(item: Bindable(store).describing) { FolderNoteSheet(request: $0).environment(store).textSizeRoot() }
         .sheet(item: Bindable(store).comparison) { request in
             ComparisonView(request: request).environment(store).textSizeRoot()
         }
@@ -409,9 +410,14 @@ struct ContentView: View {
     /// Copies kept photos and videos (organized into Year/Month subfolders) into a destination folder.
     /// Private files, non-photo files and folder units are never included; the summary says how many private ones were left out.
     private func exportKeepers(organizeByDate: Bool) {
-        let q = ItemQuery(filter: .verdict(.keep), extra: ScoreSQL.photoExport)
-        let left = ItemQuery(filter: .verdict(.keep), extra: ScoreSQL.privatePhotoExport)
-        exportFiles(query: q, title: "Exporting Kept Photos", organizeByDate: organizeByDate, leftOutPrivate: left)
+        // Your album: client shoots and stock pictures are kept too, but they aren't family photos.
+        let personal = store.personalOnly, mixed = personal != "1=1"
+        let q = ItemQuery(filter: .verdict(.keep), extra: ScoreSQL.photoExport + " AND " + personal)
+        let left = ItemQuery(filter: .verdict(.keep), extra: !mixed ? ScoreSQL.privatePhotoExport
+            : "((\(ScoreSQL.privatePhotoExport)) OR (\(ScoreSQL.photoExport) AND NOT (\(personal))))")
+        exportFiles(query: q, title: "Exporting Kept Photos", organizeByDate: organizeByDate, leftOutPrivate: left,
+                    leftOutLabel: mixed ? "private, or in a folder you marked as something other than personal" : "private files or folder units",
+                    note: mixed ? " Photos in folders you marked as projects, samples, papers or downloads stay out too." : "")
     }
 
     private func exportPrivatePhotos() {
@@ -430,12 +436,12 @@ struct ContentView: View {
         exportFiles(query: q, title: "Exporting \(store.filter.title)", organizeByDate: false, leftOutPrivate: left)
     }
 
-    private func exportFiles(query: ItemQuery, title: String, organizeByDate: Bool, leftOutPrivate: ItemQuery? = nil, leftOutLabel: String = "private files or folder units", stripMetadata: Bool = false) {
+    private func exportFiles(query: ItemQuery, title: String, organizeByDate: Bool, leftOutPrivate: ItemQuery? = nil, leftOutLabel: String = "private files or folder units", note: String = "", stripMetadata: Bool = false) {
         let p = NSOpenPanel()
         p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = true
         p.message = stripMetadata
             ? "Export non-private photos in this list as JPEGs without location tags. First frame only, up to 4096 pixels. Videos and other files stay out."
-            : "Copy files with original metadata, including locations. Private files and folder units stay out. For sharing, use Export › This List Without Locations."
+            : "Copy files with original metadata, including locations. Private files and folder units stay out.\(note) For sharing, use Export › This List Without Locations."
         p.prompt = "Copy Here"
         guard p.runModal() == .OK, let dest = p.url else { return }
         let reader = store.reader

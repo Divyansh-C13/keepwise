@@ -120,6 +120,8 @@ extension MediaRecord {
         parts += userTags ?? []
         parts += origin?.finderTags ?? []
         if let note = userNote, !note.isEmpty { parts.append(note) }
+        if let p = folderPurpose { parts.append(p.title) }
+        if let about = folderAbout { parts.append(about) }
         if let doc = docClass { parts.append(doc.replacingOccurrences(of: "_", with: " ")) }
         if let d = takeout?.description { parts.append(d) }
         if let d = ai?.description {

@@ -638,8 +638,56 @@ final class LibraryStore {
     /// Cached folder tree (rebuilt only when folderStats or folderReviews change, not on every SwiftUI body pass).
     private(set) var folderTree: [FolderNode] = []
     private func rebuildFolderTree() {
-        folderTree = FolderNode.build(folderStats, reviews: folderReviews, added: addedFolders)
+        folderTree = FolderNode.build(folderStats, reviews: folderReviews, added: addedFolders, notes: folderNotes)
     }
+
+    // MARK: what a folder is for
+
+    private(set) var folderNotes = FolderNotes() { didSet { rebuildFolderTree() } }
+    /// The folder the "What’s in This Folder?" sheet is open for.
+    var describing: FolderNoteRequest?
+    private var describeTask: Task<Void, Never>?
+
+    /// SQL that leaves out folders which aren't personal (projects, samples, papers, downloads), for the parts of the
+    /// app that are about family photos. Looking inside such a folder shows it all.
+    var personalOnly: String { folderNotes.personalCondition(viewing: scopeFolder) ?? "1=1" }
+
+    /// Saves what you said about a folder, then brings its files up to date in the background.
+    func describe(_ note: FolderNote, undoing: Bool = false) {
+        let previous = describeTask, config = self.config
+        rechecking = true
+        // Shown at once; the files follow.
+        folderNotes = FolderNotes(folderNotes.byPath.values.filter { $0.path != note.path } + [note])
+        describeTask = Task { [weak self] in
+            await previous?.value
+            let result = await Task.detached(priority: .userInitiated) {
+                Result { try Database().describeFolder(note, config: config) }
+            }.value
+            guard let self else { return }
+            rechecking = recheckTask != nil
+            switch result {
+            case .failure(let error): lastError = "Couldn’t save what’s in this folder: \(error.localizedDescription)"
+            case .success(let old) where !undoing && old != note:
+                let name = (note.path as NSString).lastPathComponent
+                showToast(note.isEmpty ? "“\(name)” is handled like any other folder again."
+                          : note.purpose != old.purpose && note.purpose != nil ? "Marked “\(name)” as “\(note.purpose!.title)”." : "Saved what’s in “\(name)”.",
+                          action: "Undo") { [weak self] in self?.describe(old, undoing: true) }
+            case .success: break
+            }
+            reload(countsToo: false)
+            refreshCounts()
+        }
+    }
+
+    /// "Looks like a project": only for a folder nobody has described, and never again after you said no.
+    func folderGuess(_ folder: String) async -> FolderPurpose? {
+        guard folderNotes.covering(folder).isEmpty, !dismissedGuesses.contains(folder),
+              let types = try? await reader.fileTypes(in: folder) else { return nil }
+        return FolderPurpose.guess(folder: folder, extensions: types)
+    }
+
+    private var dismissedGuesses: [String] { UserDefaults.standard.stringArray(forKey: "folderGuessesDismissed") ?? [] }
+    func dismissFolderGuess(_ folder: String) { UserDefaults.standard.set(dismissedGuesses + [folder], forKey: "folderGuessesDismissed") }
     /// Folders you opened or closed in the sidebar tree (folders you never touched follow `isFolderOpen`'s default).
     private var folderOpenState: [String: Bool] = (UserDefaults.standard.dictionary(forKey: "folderOpenState") as? [String: Bool]) ?? [:] {
         didSet { UserDefaults.standard.set(folderOpenState, forKey: "folderOpenState") }
@@ -1066,7 +1114,9 @@ final class LibraryStore {
                 freedBytes = f.freedBytes
                 let volInfo = await counter.volumeStatus()
                 knownVolumes = volInfo.all
-                (folderStats, folderReviews) = try await counter.folderState()
+                let state = try await counter.folderState()
+                (folderStats, folderReviews) = (state.0, state.1)
+                if state.2 != folderNotes { folderNotes = state.2 }
                 let l = try await counter.lists()
                 categories = l.categories; places = l.places; folders = l.folders
                 people = l.people; suggestedCounts = l.suggested; tags = l.tags
@@ -1079,6 +1129,8 @@ final class LibraryStore {
             } catch is CancellationError {
             } catch { lastError = "\(error)" }
             countsTask = nil
+            // A folder being added right now goes to its own place in the tree at once, not when the scan ends.
+            refreshAddedFolders()
             if countsAgain { countsAgain = false; refreshCounts() }
         }
     }
