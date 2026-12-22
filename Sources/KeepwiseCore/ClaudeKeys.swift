@@ -40,6 +40,32 @@ public extension AppConfig {
         claudeRemovedKeys = (claudeRemovedKeys ?? [:]).merging([id: k.label]) { $1 }
         claudeKeys.removeAll { $0.id == id }
     }
+    /// A free place for one more key. Asks the Keychain, so not for the main thread.
+    func spot(forNew p: AIProvider) -> (id: String, label: String) {
+        if p == .claude {
+            // The first key keeps the name older versions and scripts/add-claude-key.sh know.
+            let first = !(claudeKeysSetting ?? []).contains { $0.id == ClaudeKey.firstID } && KeyStore.key(for: ClaudeKey.firstID, service: KeyStore.anthropicService) == nil
+            return (first ? ClaudeKey.firstID : ClaudeKey(label: "").id, Self.name("My Claude key", taken: claudeKeysSetting == nil && first ? [] : claudeKeys.map(\.label)))
+        }
+        let label = Self.name("My Gemini key", taken: accounts.map(\.label))
+        return (Account.newID(for: label, taken: accounts.map(\.id)), label)
+    }
+    private static func name(_ base: String, taken: [String]) -> String {
+        guard taken.contains(base) else { return base }
+        var n = 2
+        while taken.contains("\(base) \(n)") { n += 1 }
+        return "\(base) \(n)"
+    }
+    /// Lists a key that was just saved, and makes its service the one to use.
+    mutating func add(_ spot: (id: String, label: String), for p: AIProvider) {
+        if p == .claude {
+            let kept = claudeKeysSetting ?? (spot.id == ClaudeKey.firstID ? [] : claudeKeys)
+            claudeKeys = kept.filter { $0.id != spot.id } + [ClaudeKey(id: spot.id, label: spot.label)]
+        } else {
+            accounts = accounts.filter { $0.id != spot.id } + [Account(id: spot.id, label: spot.label)]
+        }
+        aiProvider = p
+    }
     /// Off (the default): the first key does the work and the next takes over when it can't. On: the key that has
     /// spent least today goes first.
     var claudeShareKeys: Bool {

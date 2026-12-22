@@ -72,10 +72,12 @@ private struct WelcomeTitle: View {
     }
 }
 
-/// The whole window before any folder is added.
+/// The whole window before any folder is added: how to check files, then where they are. Dropping a folder on the
+/// window, or File ▸ Add Folder, skips the question.
 struct FirstRunView: View {
     @Environment(LibraryStore.self) private var store
     @Environment(JobRunner.self) private var jobs
+    @AppStorage(SetupChoice.key) private var choice = ""
     let onChoose: () -> Void
 
     /// Where most people's photos and files already are.
@@ -86,30 +88,99 @@ struct FirstRunView: View {
         GeometryReader { g in
             ScrollView {
                 VStack(spacing: 30) {
-                    WelcomeTitle()
-                    VStack(spacing: 14) {
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 12) { choices }
-                            VStack(spacing: 10) { choices }
-                        }
-                        .controlSize(.large)
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 8) { shortcuts }
-                            VStack(spacing: 8) { shortcuts }
-                        }
-                        .font(.system(size: Theme.sz(12.5)))
-                        Text("You can also drop a folder anywhere on this window.")
-                            .font(.system(size: Theme.sz(12.5))).foregroundStyle(.secondary)
-                    }
-                    WelcomePromises().frame(maxWidth: 860).padding(22)
-                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.hairline))
+                    if choice.isEmpty { howPage } else { wherePage }
                 }
                 .padding(28)
                 .frame(maxWidth: .infinity, minHeight: g.size.height)
             }
         }
         .disabled(jobs.running)
+    }
+
+    // MARK: how files are checked
+
+    @ViewBuilder private var howPage: some View {
+        WelcomeTitle()
+        VStack(spacing: 16) {
+            Text("How should Keepwise check your files?").font(Theme.caption(19, weight: .bold)).accessibilityAddTraits(.isHeader)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 16) { cards }.fixedSize(horizontal: false, vertical: true)
+                VStack(spacing: 14) { cards }
+            }
+            Text("Not sure? Start on this Mac only. You can add AI at any time.")
+                .font(.system(size: Theme.sz(12.5))).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        }
+    }
+
+    @ViewBuilder private var cards: some View {
+        card("laptopcomputer", "On this Mac only", "Free and private",
+             ["Finds copies, similar and blurry photos, faces, text and dates", "Works without internet", "No photo leaves this Mac"]) {
+            Button("Start on This Mac") { choice = SetupChoice.mac }.keyboardShortcut(.defaultAction).scaledButton(14, weight: .semibold, prominent: true)
+        }
+        card("sparkles", "With AI too", "Needs your own key",
+             ["All of that, with help from Claude or Gemini", "Describes photos, so you can search “birthday cake”", "Asks you before anything is sent"]) {
+            Button("Set Up AI…") { NotificationCenter.default.post(name: .setUpAI, object: nil) }.scaledButton(14)
+        }
+    }
+
+    private func card(_ symbol: String, _ title: String, _ tag: String, _ points: [String], @ViewBuilder _ button: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                Image(systemName: symbol).font(.system(size: Theme.sz(22))).foregroundStyle(Theme.indigo).frame(width: Theme.sz(32)).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: Theme.sz(16), weight: .semibold))
+                    Text(tag).font(.system(size: Theme.sz(12.5))).foregroundStyle(.secondary)
+                }
+            }
+            VStack(alignment: .leading, spacing: 7) {
+                ForEach(points, id: \.self) { p in
+                    Label { Text(p) } icon: { Image(systemName: "checkmark").foregroundStyle(Theme.leaf) }
+                        .font(.system(size: Theme.sz(12.5)))
+                }
+            }
+            Spacer(minLength: 0)
+            button().controlSize(.large)
+        }
+        .padding(20)
+        .frame(minWidth: Theme.sz(270), maxWidth: Theme.sz(340), maxHeight: .infinity, alignment: .topLeading)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.hairline))
+        .accessibilityElement(children: .contain)
+    }
+
+    // MARK: where they are
+
+    @ViewBuilder private var wherePage: some View {
+        VStack(spacing: 12) {
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 92, height: 92).accessibilityHidden(true)
+            Text("Where are your photos?").font(Theme.caption(30, weight: .bold)).accessibilityAddTraits(.isHeader)
+            Text("Choose any folder or drive. Keepwise reads it where it is, and you can add more later.")
+                .font(.system(size: Theme.sz(15))).foregroundStyle(.secondary).frame(maxWidth: Theme.sz(460))
+        }
+        .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+        VStack(spacing: 14) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { choices }
+                VStack(spacing: 10) { choices }
+            }
+            .controlSize(.large)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { shortcuts }
+                VStack(spacing: 8) { shortcuts }
+            }
+            .font(.system(size: Theme.sz(12.5)))
+            Text("You can also drop a folder anywhere on this window.")
+                .font(.system(size: Theme.sz(12.5))).foregroundStyle(.secondary)
+        }
+        WelcomePromises().frame(maxWidth: 860).padding(22)
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.hairline))
+        HStack(spacing: 8) {
+            Label(choice == SetupChoice.ai ? "\(store.config.aiProvider.shortName) is ready, and asks before anything is sent." : "Files are checked on this Mac only.",
+                  systemImage: choice == SetupChoice.ai ? "sparkles" : "laptopcomputer").foregroundStyle(.secondary)
+            Button("Change") { choice = "" }.buttonStyle(.link).accessibilityLabel("Change how files are checked")
+        }
+        .font(.system(size: Theme.sz(12.5)))
     }
 
     @ViewBuilder private var choices: some View {
@@ -128,8 +199,9 @@ struct FirstRunView: View {
     }
 }
 
-/// Help ▸ Welcome Guide: the same promises, how it works, and the two choices worth making early.
+/// Help ▸ Welcome Guide: how it works, and the choices worth making early.
 struct WelcomeView: View {
+    @Environment(LibraryStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @AppStorage("simpleControls") private var simple = false
     @Bindable private var scale = TextScaleStore.shared
@@ -143,6 +215,18 @@ struct WelcomeView: View {
                     step(2, "Review at your pace", "Keep a file, decide later or mark it for cleanup. These are only labels, so nothing moves yet.")
                     step(3, "Move only what you approve", "Check the list, then move it to a Cleanup folder. Activity & Recovery puts any batch back.")
                     Divider()
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("AI").font(.system(size: Theme.sz(13), weight: .semibold))
+                        Text(store.config.localOnly ? "Off, because Local Only is on. You can change that in Settings."
+                             : store.config.cloudAISetUp ? "Set up with \(store.config.aiProvider.shortName). You are asked before anything is sent."
+                             : "Off. Files are checked on this Mac only. With your own Claude or Gemini key, Keepwise can also describe photos.")
+                            .font(.system(size: Theme.sz(12))).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        if store.config.localOnly || store.config.cloudAISetUp {
+                            Button("AI Settings…") { finish(.openAISettings) }
+                        } else {
+                            Button("Set Up AI…") { finish(.setUpAI) }
+                        }
+                    }
                     TextSizePicker(selection: $scale.index)
                     VStack(alignment: .leading, spacing: 3) {
                         Toggle("Simplified controls", isOn: $simple)
@@ -249,10 +333,11 @@ struct DisplaySettings: View {
 
 /// Opens the welcome guide from Help ▸ Welcome Guide. (A first launch starts on FirstRunView instead.)
 private struct WelcomeHost: ViewModifier {
+    @Environment(LibraryStore.self) private var store
     @State private var showing = false
     func body(content: Content) -> some View {
         content
-            .sheet(isPresented: $showing) { WelcomeView().textSizeRoot() }
+            .sheet(isPresented: $showing) { WelcomeView().environment(store).textSizeRoot() }
             .onReceive(NotificationCenter.default.publisher(for: .showWelcome)) { _ in showing = true }
     }
 }

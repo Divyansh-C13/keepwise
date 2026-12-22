@@ -26,8 +26,9 @@ Keepwise never deletes anything on its own. When you clean up, it moves files to
 - **Everything, not just photos.** Photos, videos, PDFs, Office files, spreadsheets, text, audio, archives and installers, from internal disks, external drives and network folders.
 - **On-device analysis.** Dates and GPS, text in images, faces and people, screenshots and WhatsApp forwards, exact and near duplicates, documents and expiry dates.
 - **Folders as one item.** Code projects, `node_modules`, app bundles, caches and restored Mac libraries are judged as a single item instead of thousands of files.
+- **You say what a folder is for.** Mark it as personal, a project, samples, papers or downloads, and describe it in your own words. Client work and stock photos are never suggested for cleanup and stay out of your family photos, and a folder can be kept away from AI altogether.
 - **Quick review.** One photo at a time with single-key choices, similar shots side by side, and Undo for every step.
-- **Optional cloud AI.** Google Gemini (free tier) or Anthropic Claude, with your own keys. Add several and Keepwise moves to the next when one reaches its limit. **Local Only** turns every cloud call off.
+- **Optional cloud AI.** The first screen asks: on this Mac only, or with AI too. AI uses your own Google Gemini (free tier) or Anthropic Claude keys. Add several and Keepwise moves to the next when one reaches its limit. **Local Only** turns every cloud call off.
 - **AI Usage.** What each key and model used and cost, day by day, against the limits you set.
 - **Privacy rules.** Keys, passwords, contacts, calendars, shell histories and other private files are recognised and never sent to AI.
 - **Drives that come and go.** Drives are recognised by volume ID, so a renamed or remounted drive keeps its choices and AI results. Folders can be moved or renamed too.
@@ -38,7 +39,8 @@ Keepwise never deletes anything on its own. When you clean up, it moves files to
 
 - The library is a SQLite file in `~/Library/Application Support/Keepwise`. Nothing about you or your files leaves your Mac unless you turn on a cloud AI service.
 - Once a day Keepwise asks GitHub whether there is a newer version. The request carries nothing about you or your files (GitHub sees your IP address, as any website does). Turn it off in Settings → General; **Local Only** pauses it too.
-- With cloud AI on, a file is sent as a downscaled preview with its date, general region and redacted extracted text. Files the privacy rules hold back are never sent.
+- With cloud AI on, a file is sent as a downscaled preview with its date, general region and redacted extracted text. Files the privacy rules hold back are never sent, and Keepwise asks before every send.
+- With a **free** Gemini key, Google may use what you send to improve its products, and human reviewers may see it ([Google's terms](https://ai.google.dev/gemini-api/terms)). Google says it doesn't with paid billing. Anthropic doesn't train its models on what is sent with an API key by default ([Anthropic's policy](https://privacy.claude.com/en/articles/7996868-is-my-data-used-for-model-training)).
 - API keys live in the macOS Keychain, never in the repository, settings files or logs.
 - Files are never modified, and only ever moved or trashed when you ask.
 
@@ -102,13 +104,14 @@ To build the same universal, ad-hoc signed `dist/Keepwise.zip` that releases shi
 2. The first scan reads every file in that folder, on your Mac. Big drives take a while, and you can start reviewing before it finishes.
 3. On **Home**, choose **Review** to go through suggestions one by one. Each says why, and choices are only labels: nothing moves.
 4. When you are happy, choose **Move to Cleanup…**, check the list and pick a folder. Each batch can be put back from **Recovery**, or sent to the Trash there once you are sure.
-5. Optional: add an AI key in **Settings → AI Assistant** for better suggestions and short descriptions.
+5. Optional: right-click a folder and choose **What's in This Folder…** if it holds a project, samples or papers instead of family photos.
+6. Optional: set up AI for better suggestions and short descriptions.
 
 Added photos since? **File → Check for New Files** looks through every folder you added.
 
 ## Cloud AI (optional)
 
-Open **Settings → AI Assistant**, pick Google Gemini or Anthropic Claude, and add your API key. It is saved in the macOS Keychain.
+Choose **Set Up AI…** on the first screen or in **Help → Welcome Guide**. It shows where to get a Google Gemini or Anthropic Claude key, checks it and saves it in the macOS Keychain. Everything can be changed later in **Settings → AI Assistant**.
 
 You can add several Claude keys, name them, and limit what each may spend in a day. When one is rate limited, out of credit or at its limit, Keepwise carries on with the next. **AI Usage** shows files checked, tokens and cost by day, key and model. Costs are worked out from published prices, so your invoice may differ slightly.
 

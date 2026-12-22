@@ -62,7 +62,7 @@ struct SidebarView: View {
             } header: {
                 SidebarHeader("Library")
             } }
-            if more { filters }
+            if more && !store.isNew { filters }
             if !store.isNew { Section(header: SidebarHeader("Activity")) {
                 Button {
                     store.activityTab = "recent"

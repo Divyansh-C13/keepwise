@@ -22,6 +22,7 @@ struct ContentView: View {
     @State private var continueNextBatch = false
     @State private var nextBatchSize: Int?
     @AppStorage("dailyGoal") private var dailyGoal = 0
+    @AppStorage(SetupChoice.key) private var setupChoice = ""
     @AppStorage("simpleControls") private var simple = false
     @AppStorage("groupSimilar") private var groupSimilar = true
     @State private var preparingReview = false
@@ -300,6 +301,11 @@ struct ContentView: View {
         } message: { Text(Self.friendlyError(store.lastError ?? "")) }
     }
 
+    /// If you chose to stay on this Mac, AI waits in the "…" menu until you add a key.
+    private var showsAIButton: Bool {
+        !simple && !store.config.localOnly && (setupChoice != SetupChoice.mac || store.config.cloudAISetUp)
+    }
+
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
@@ -309,7 +315,7 @@ struct ContentView: View {
                 .disabled(jobs.running)
         }
         if !store.isNew { ToolbarItemGroup(placement: .primaryAction) {
-            if !simple && !store.config.localOnly {
+            if showsAIButton {
             Menu {
                 Button("Check This List…") { jobs.analyze(store: store) }
                 Button("Check All Ticked Folders…") { jobs.analyze(store: store, whole: true) }
@@ -339,7 +345,7 @@ struct ContentView: View {
                 Button("Review Together…") { review(together: true) }
                     .disabled(store.scopeFolder == nil || store.loading || store.filter == .peopleMap)
                     .help("Choose a folder in the sidebar to review its photos with others in the room. Private files stay out.")
-                if simple && !store.config.localOnly {
+                if !showsAIButton && !store.config.localOnly {
                     Button("Check This View with AI…") { jobs.analyze(store: store) }.disabled(jobs.running)
                 }
                 Divider()

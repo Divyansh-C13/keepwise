@@ -99,31 +99,12 @@ struct FolderNoteSheet: View {
 
     private func row(_ p: FolderPurpose) -> some View {
         let on = purpose == p
-        return Button { purpose = p } label: {
-            HStack(alignment: .top, spacing: 11) {
-                Image(systemName: on ? "largecircle.fill.circle" : "circle")
-                    .font(.system(size: Theme.sz(14))).foregroundStyle(on ? AnyShapeStyle(Theme.indigo) : AnyShapeStyle(.secondary))
-                    .padding(.top, 1)
-                Image(systemName: p.symbol).font(.system(size: Theme.sz(14))).foregroundStyle(on ? AnyShapeStyle(Theme.indigo) : AnyShapeStyle(.secondary))
-                    .frame(width: Theme.sz(20)).padding(.top, 1)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(p.title).font(.system(size: Theme.sz(13), weight: on ? .semibold : .regular))
-                    Text(on ? p.effect : p.examples).font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
-                    if on, let i = inherited, i.purpose == p {
-                        Text("Same as “\((i.path as NSString).lastPathComponent)”, which this folder is in.")
-                            .font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
-                    }
-                }
-                .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
+        return RadioRow(on: on, symbol: p.symbol, title: p.title, detail: on ? p.effect : p.examples, action: { purpose = p }) {
+            if on, let i = inherited, i.purpose == p {
+                Text("Same as “\((i.path as NSString).lastPathComponent)”, which this folder is in.")
+                    .font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 10).padding(.vertical, 7)
-            .background(on ? Theme.indigo.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8))
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(p.title).accessibilityHint(p.effect)
-        .accessibilityAddTraits(on ? [.isSelected] : [])
     }
 
     private func save(_ n: FolderNote) {
