@@ -436,7 +436,7 @@ struct FolderScopeBanner: View {
             Button {
                 if (node?.toDecide ?? 0) > 0 { confirming = true } else { store.markFolderReviewed(scope, keepRest: false) }
             } label: { Label("Mark Folder Reviewed", systemImage: "checkmark.circle") }
-            .buttonStyle(.borderedProminent).tint(Theme.leaf)
+            .mainButton(Verdict.keep.buttonFill)
             .help("You've been through this folder (and its subfolders). Keepwise remembers it.")
         }
         Button { store.goToNextFolder() } label: { Label("Next Folder", systemImage: "arrow.right.circle") }

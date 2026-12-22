@@ -340,12 +340,12 @@ struct ReviewView: View {
                     }
                     if hasNextBatch {
                         Button(nextBatchTitle) { finishReview(continueNextBatch: true) }
-                            .buttonStyle(.borderedProminent)
+                            .mainButton()
                         Button("Done") { finishReview() }
                             .keyboardShortcut(.cancelAction)
                     } else {
                         Button("Done") { finishReview() }
-                            .buttonStyle(.borderedProminent)
+                            .mainButton()
                             .keyboardShortcut(.cancelAction)
                     }
                 }

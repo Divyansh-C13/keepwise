@@ -229,7 +229,7 @@ struct SharePreview: View {
     @ViewBuilder private var shareButton: some View {
         if !readyItems.isEmpty && !preparing {
             ShareLink(items: readyItems.map(\.url)) { Label("Choose How to Share…", systemImage: "square.and.arrow.up") }
-                .buttonStyle(.borderedProminent)
+                .mainButton()
         }
     }
 

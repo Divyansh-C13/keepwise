@@ -351,7 +351,7 @@ struct Tile: View {
                         Image(systemName: "folder.fill").font(.system(size: Theme.sz(46), weight: .regular))
                             .foregroundStyle(Theme.indigo.opacity(0.85))
                         Image(systemName: u.unitSymbol).font(.system(size: Theme.sz(13), weight: .bold)).foregroundStyle(.white)
-                            .frame(width: Theme.sz(26), height: Theme.sz(26)).background(Theme.marigold, in: Circle())
+                            .frame(width: Theme.sz(26), height: Theme.sz(26)).solidBackground(Theme.marigold, in: Circle())
                             .overlay(Circle().strokeBorder(.white.opacity(0.8), lineWidth: 1))
                             .offset(x: 6, y: 4)
                     }
@@ -420,7 +420,7 @@ struct Tile: View {
     private func badge(_ text: String, _ color: Color) -> some View {
         Text(text).font(.system(size: Theme.sz(8.5), weight: .heavy)).foregroundStyle(.white).lineLimit(1)
             .padding(.horizontal, 5).padding(.vertical, 2)
-            .background(color, in: RoundedRectangle(cornerRadius: 3))
+            .solidBackground(color, in: RoundedRectangle(cornerRadius: 3))
     }
 
     /// Keep the symbol legible over both bright and dark photos.
@@ -453,7 +453,7 @@ struct Tile: View {
 
     private func mark(_ symbol: String, _ color: Color) -> some View {
         Image(systemName: symbol).font(.system(size: Theme.sz(8.5), weight: .bold)).foregroundStyle(.white)
-            .frame(width: Theme.sz(18), height: Theme.sz(18)).background(color, in: Circle())
+            .frame(width: Theme.sz(18), height: Theme.sz(18)).solidBackground(color, in: Circle())
             .overlay(Circle().strokeBorder(.white.opacity(0.7), lineWidth: 1))
     }
 

@@ -46,6 +46,8 @@ enum Theme {
 
     // Accessible foreground accents (≥ 5.4:1 on white in Light Mode, ≥ 7:1 on dark panels in Dark Mode).
     static let indigo   = dynamic(light: rgb(0x2E4A94), dark: rgb(0x8BA8F0), highContrastLight: rgb(0x1E3573), highContrastDark: rgb(0xA9C0FF))
+    /// Behind white text on main buttons: the accents above are light in Dark Mode, where white on them can't be read.
+    static let indigoFill = dynamic(light: rgb(0x2E4A94), dark: rgb(0x4B69C6), highContrastLight: rgb(0x1E3573), highContrastDark: rgb(0x3F5BB4))
     static let marigold = dynamic(light: rgb(0x9A5B00), dark: rgb(0xF4B858), highContrastLight: rgb(0x7A4700), highContrastDark: rgb(0xFFD07A))
     static let leaf     = dynamic(light: rgb(0x23693F), dark: rgb(0x70CC94), highContrastLight: rgb(0x185230), highContrastDark: rgb(0x8EE4B0))
     static let brick    = dynamic(light: rgb(0xA63030), dark: rgb(0xEC7D7D), highContrastLight: rgb(0x8A1F1F), highContrastDark: rgb(0xFFA0A0))
@@ -367,6 +369,18 @@ extension View {
     }
 }
 
+extension View {
+    /// The main button of a screen: white text on a fill dark enough to read it in Light and Dark Mode (≥ 5:1).
+    func mainButton(_ fill: Color = Theme.indigoFill) -> some View {
+        buttonStyle(.borderedProminent).tint(fill)
+    }
+
+    /// A coloured backing for white text or symbols: always the accent's Light Mode shade, which white can be read on.
+    func solidBackground(_ color: Color, in shape: some Shape) -> some View {
+        background { shape.fill(color).environment(\.colorScheme, .light) }
+    }
+}
+
 struct ScaledButton: ViewModifier {
     let size: CGFloat
     let weight: Font.Weight
@@ -378,7 +392,7 @@ struct ScaledButton: ViewModifier {
             content.buttonStyle(ScaledButtonStyle(prominent: prominent,
                                                   font: .system(size: (size * textScale.scale).rounded(), weight: weight)))
         } else if prominent {
-            content.buttonStyle(.borderedProminent)
+            content.mainButton()
         } else {
             content.buttonStyle(.bordered)
         }
@@ -396,13 +410,12 @@ struct ScaledButtonStyle: ButtonStyle {
         let prominent: Bool
         let font: Font
         @Environment(\.isEnabled) private var isEnabled
-        @Environment(\.colorScheme) private var scheme
         var body: some View {
             configuration.label
                 .font(font)
-                .foregroundStyle(prominent ? (scheme == .dark ? Color.black : Color.white) : Color.primary)
+                .foregroundStyle(prominent ? Color.white : Color.primary)
                 .padding(.horizontal, 12).padding(.vertical, 6)
-                .background(RoundedRectangle(cornerRadius: 8).fill(prominent ? Theme.indigo : Color.primary.opacity(0.1)))
+                .background(RoundedRectangle(cornerRadius: 8).fill(prominent ? Theme.indigoFill : Color.primary.opacity(0.1)))
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairline))
                 .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.45)
                 .contentShape(RoundedRectangle(cornerRadius: 8))

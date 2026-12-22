@@ -448,7 +448,7 @@ struct PeopleAndProtectionSettings: View {
                         }
                         .font(.system(size: Theme.sz(12), weight: .medium)).foregroundStyle(.white)
                         .padding(.leading, 9).padding(.trailing, 4).padding(.vertical, 3)
-                        .background(Theme.indigo, in: Capsule())
+                        .solidBackground(Theme.indigo, in: Capsule())
                     }
                 }
                 HStack {
