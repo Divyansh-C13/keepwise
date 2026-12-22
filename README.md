@@ -66,6 +66,7 @@ See [SECURITY.md](SECURITY.md) for details and how to report a problem.
 1. [Download Keepwise.zip](https://github.com/Divyansh-C13/keepwise/releases/latest/download/Keepwise.zip) from the [latest release](https://github.com/Divyansh-C13/keepwise/releases/latest).
 2. Double-click the zip, then drag **Keepwise** into your **Applications** folder.
 3. Open Keepwise. The first time, macOS says it *could not verify Keepwise is free of malware*, because the app is not signed with a paid Apple developer certificate. Click **Done**, then open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to the Keepwise message. You only do this once.
+4. After that, Keepwise tells you when there is a newer version and can install it for you.
 
 Requires macOS 15 Sequoia or later, on an Apple Silicon or Intel Mac. The download does not include the optional face recognition models (see below). Each release lists the zip's SHA-256 checksum if you want to verify it.
 
