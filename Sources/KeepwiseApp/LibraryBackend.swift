@@ -167,8 +167,7 @@ actor LibraryReader {
     func undecidedReview(in folder: String, excluding hidden: [String]) throws -> [String] {
         guard let c = FolderScope.literalCondition(folder: folder, hiding: hidden) else { return [] }
         return try db.query("""
-            SELECT \(Database.listedPath) AS path FROM \(db.wholeListing) WHERE \(c) AND verdict='review' AND user_verdict IS NULL
-            AND moved_to IS NULL AND missing IS NULL
+            SELECT \(Database.listedPath) AS path FROM \(db.wholeListing) WHERE \(c) AND \(ScoreSQL.keepRest)
             """).compactMap { $0["path"] as? String }
     }
 
@@ -491,7 +490,7 @@ actor LibraryReader {
         f.counts[.videos] = kc[.video] ?? 0
         // Issues: one row per distinct combination, split here.
         for r in try db.query("""
-            SELECT issues, (missing IS NULL AND moved_to IS NULL) open, COUNT(*) n, SUM(size_bytes) b
+            SELECT issues, (\(ScoreSQL.openIssue)) open, COUNT(*) n, SUM(size_bytes) b
             FROM listing AS media WHERE issues IS NOT NULL GROUP BY issues, open
             """) {
             let open = i(r, "open") != 0
@@ -581,7 +580,7 @@ actor LibraryReader {
         }
         for (k, v) in facets.openIssues.sorted(by: { $0.value.1 > $1.value.1 }) where v.0 > 0 && k != .whatsapp && k != .screenshot && k != .duplicate {
             cards.append(CleanupCard(source: .issue(k), title: k.title, detail: k.cleanupDetail, symbol: k.symbol, count: v.0, bytes: v.1,
-                                     samples: samples("(','||issues||',') LIKE ?", ["%,\(k.rawValue),%"]), filter: .issue(k)))
+                                     samples: samples("(','||issues||',') LIKE ? AND \(ScoreSQL.openIssue)", ["%,\(k.rawValue),%"]), filter: .issue(k)))
         }
         // Never offer user-valued folder units (code projects, Photos libraries, iWork packages, backups) in the Clean up deck.
         let keepUnits: Set<String> = ["project", "git", "photoslibrary", "media_library", "package", "ios_backup", "vm", "takeout"]
@@ -723,7 +722,7 @@ actor LibraryWriter {
                 try Task.checkCancellation()
                 let (p, v) = entry
                 guard var r = try db.record(path: p) else { continue }
-                if preservingChoices && (r.userVerdict != nil || r.effectiveVerdict != .review || r.movedTo != nil || r.missing == true) { continue }
+                if preservingChoices && !r.isUndecided { continue }
                 if comparison != nil {
                     guard r.movedTo == nil, r.missing != true else { continue }
                     if v == .junk && (r.userVerdict != nil || r.sensitive == true || !(r.protectedBy ?? []).isEmpty) { continue }
@@ -753,10 +752,15 @@ actor LibraryWriter {
         _ = try Rules.reapply(db: db, config: config, paths: paths)
     }
 
-    func markFolderReviewed(_ folder: String, hiding: [String]) throws -> (Int, [String: FolderReview]) {
+    func markFolderReviewed(_ folder: String, hiding: [String]) throws -> (count: Int, reviews: [String: FolderReview], before: [FolderMark]) {
+        let before = try db.folderMarks(folder)
         let n = try db.markFolderReviewed(folder, hiding: hiding)
-        let reviews = try db.folderReviews()
-        return (n, reviews)
+        return (n, try db.folderReviews(), before)
+    }
+
+    func putBack(_ marks: [FolderMark], in folder: String) throws -> [String: FolderReview] {
+        try db.putBack(marks, in: folder)
+        return try db.folderReviews()
     }
 
     func unmarkFolderReviewed(_ folder: String) throws -> [String: FolderReview] {

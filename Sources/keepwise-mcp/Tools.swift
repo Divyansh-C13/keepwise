@@ -47,7 +47,7 @@ let tools: [[String: Any]] = [
      "inputSchema": schema(["paths": strList, "add": strList, "remove": strList], required: ["paths"])],
     ["name": "folders", "description": "Every scanned folder with its file count, how many files are still to decide (review/junk/copies), whether you've marked it reviewed (and when), and files new since then. Work folder by folder: finish one, mark it reviewed, move to the next.",
      "inputSchema": schema(["under": str, "only_unreviewed": bool, "limit": pageSize, "offset": offset])],
-    ["name": "mark_folder_reviewed", "description": "Mark a folder and all its subfolders as reviewed (reviewed=true, the default) or take the mark off (false). keep_rest=true also turns its undecided Review files into Keep. Never moves files.",
+    ["name": "mark_folder_reviewed", "description": "Mark a folder and all its subfolders as reviewed (reviewed=true, the default) or take the mark off (false). keep_rest=true also keeps every file there that is still to review, except those suggested for cleanup. Never moves files.",
      "inputSchema": schema(["folder": str, "reviewed": bool, "keep_rest": bool], required: ["folder"])],
     ["name": "list_people", "description": "Everyone in the library — named people and unnamed face groups (ArcFace recognition, on-device) — with id, aliases, core-family flag, closeness tier (core/close/familiar/acquaintance/stranger), closeness 0-1, photo count, protection policy and whether their photos are protected. Also protected tags and behaviour.",
      "inputSchema": schema(["include_unnamed": bool, "limit": pageSize, "offset": offset])],

@@ -92,6 +92,11 @@ public struct DescriptionResult: Codable, Sendable {
 }
 
 extension MediaRecord {
+    /// The same rule as `ScoreSQL.keepRest`, checked again when each file is saved.
+    package var isUndecided: Bool {
+        userVerdict == nil && (effectiveVerdict == nil || effectiveVerdict == .review) && movedTo == nil && missing != true
+    }
+
     /// Manual choice beats AI; exact duplicates are always "duplicate"; nil until analysed.
     public var effectiveVerdict: Verdict? {
         if let u = userVerdict { return u }

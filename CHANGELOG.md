@@ -28,6 +28,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Moving a whole list leaves out files Keepwise suggests keeping.
 - Each choice is its own Undo step, and a file whose choice you take back returns to its place in To Review.
 - Undo in Review also takes back a comparison made from there.
+- A folder's count now matches To Review, and “Keep the Rest and Mark Reviewed” keeps every file still to review there (except cleanup suggestions), with one Undo for both.
+- Files you chose to keep no longer count in cleanup suggestions such as “Not the best shot”.
 - Continue Review carries on from the top when it reaches the end of the list.
 - Videos macOS can't play (MKV, WMV, WebM and others) say so and offer to open in another app, instead of a blank tile and a warning that could never be cleared.
 - The K and J keys work on videos in Review; macOS's player used to take them.
