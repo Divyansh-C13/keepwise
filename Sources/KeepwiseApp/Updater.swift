@@ -49,7 +49,6 @@ final class Updater {
     private var workspace: URL?
     private var work: Task<Void, Never>?
     private var timer: Timer?
-    private var relaunch = false
 
     // MARK: checking
 
@@ -159,11 +158,7 @@ final class Updater {
 
     // MARK: installing
 
-    func restart() {
-        relaunch = true
-        NSApp.terminate(nil)
-        relaunch = false   // still here: you chose to let running work finish
-    }
+    func restart() { AppRestart.now() }
 
     /// Called as the app quits, after any question about running work.
     func installOnQuit() {
@@ -174,11 +169,6 @@ final class Updater {
             defaults.set(update.notes, forKey: Key.notes)
         } catch { NSLog("Keepwise: update not installed: \(error.localizedDescription)") }
         if let workspace { try? FileManager.default.removeItem(at: workspace) }
-        guard relaunch else { return }
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        p.arguments = ["-c", "while /bin/kill -0 \"$0\" 2>/dev/null; do /bin/sleep 0.2; done; exec /usr/bin/open \"$1\"", String(getpid()), app.path]
-        try? p.run()
     }
 
     func seenWhatsNew() { justUpdated = nil }
@@ -213,5 +203,25 @@ private final class ProgressWatcher: NSObject, URLSessionTaskDelegate, @unchecke
     init(_ report: @escaping @Sendable (Double) -> Void) { self.report = report }
     func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
         watching = task.progress.observe(\.fractionCompleted) { [report] p, _ in report(p.fractionCompleted) }
+    }
+}
+
+/// Quit and open again, for an update or a restore. Asks first when work is running, like any quit.
+@MainActor enum AppRestart {
+    private static var wanted = false
+
+    static func now() {
+        wanted = true
+        NSApp.terminate(nil)
+        wanted = false   // still here: you chose to let running work finish
+    }
+
+    /// The last thing done while quitting: a helper waits for this copy to be gone, then opens the app.
+    static func reopenIfWanted() {
+        guard wanted else { return }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "while /bin/kill -0 \"$0\" 2>/dev/null; do /bin/sleep 0.2; done; exec /usr/bin/open \"$1\"", String(getpid()), Bundle.main.bundleURL.path]
+        try? p.run()
     }
 }

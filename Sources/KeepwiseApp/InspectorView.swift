@@ -562,7 +562,7 @@ struct RecordDetail: View {
                     .frame(height: 160).clipShape(RoundedRectangle(cornerRadius: 8))
                     FlowLayout(spacing: 8) {
                         Text(String(format: "%.5f, %.5f", g.latitude, g.longitude)).font(Theme.data).textSelection(.enabled)
-                        Text("from \(g.source == "takeout" ? "Google Photos" : g.source.uppercased())").font(.system(size: Theme.sz(11))).foregroundStyle(.tertiary)
+                        Text(g.source == "takeout" ? "from Google Photos" : "saved by the camera").font(.system(size: Theme.sz(11))).foregroundStyle(.tertiary)
                         Button("Open in Maps") {
                             NSWorkspace.shared.open(URL(string: "http://maps.apple.com/?ll=\(g.latitude),\(g.longitude)&q=Photo")!)
                         }.buttonStyle(.link).font(.system(size: Theme.sz(12)))

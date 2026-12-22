@@ -245,7 +245,7 @@ struct ContentView: View {
                 start: s.start,
                 following: s.following,
                 together: s.together,
-                nextBatchTitle: s.requestedBatch == 10 ? "Review Next 10" : "Next Batch",
+                nextBatchTitle: s.requestedBatch == 10 ? "Review Next 10" : "Review More",
                 onNextBatch: {
                     nextBatchSize = s.requestedBatch
                     continueNextBatch = true

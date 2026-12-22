@@ -53,6 +53,22 @@ func undoChecks() throws {
         check(Learning.prior(for: recs[8], priors: Learning.loadPriors(db: db)).1 == "you kept 5 of 5 in …/Camera and put back 2")
     }
 
+    // Two rules about the very same files (all WhatsApp files, all in one folder) make one suggestion, not two.
+    try withScratchFolder { root in
+        let db = try Database(url: root.appendingPathComponent("same.sqlite"))
+        let folder = root.appendingPathComponent("WhatsApp Images")
+        let recs = (0..<9).map {
+            var r = MediaRecord(file: folder.appendingPathComponent("IMG-20240112-WA000\($0).jpg"), kind: .photo, digest: "wa\($0)", size: 100)
+            r.heuristics = HeuristicRules.evaluate(r)
+            return r
+        }
+        for r in recs { try db.upsert(r, featurePrint: nil) }
+        Learning.recordBatch(db: db, changes: recs[0..<6].map { ($0, .junk) })
+        let priors = Learning.loadPriors(db: db)
+        check(priors["source:whatsapp"]?.junk == 6 && priors["folder:" + folder.path]?.junk == 6)
+        check(Learning.suggestionDetails(db: db).map(\.key) == ["folder:" + folder.path])
+    }
+
     // Upgrading an older library: keeps beyond the user's actual verdicts become put-back bonus.
     try withScratchFolder { root in
         let db = try Database(url: root.appendingPathComponent("legacy.sqlite"))
