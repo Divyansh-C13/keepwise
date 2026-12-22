@@ -42,7 +42,7 @@ struct FilterBar: View {
         if !f.person.isEmpty { out.append(Chip(text: RecordDetail.displayName(f.person)) { $0.person = "" }) }
         if !f.place.isEmpty { out.append(Chip(text: f.place.shortPlace) { $0.place = "" }) }
         if let k = f.kind { out.append(Chip(text: k.title) { $0.kind = nil }) }
-        if let v = f.verdict { out.append(Chip(text: v.displayName) { $0.verdict = nil }) }
+        if let v = f.verdict { out.append(Chip(text: v.suggestionName) { $0.verdict = nil }) }
         if f.taken() != .any { out.append(Chip(text: dates(f)) { $0.from = nil; $0.through = nil }) }
         return out
     }
@@ -108,7 +108,7 @@ private struct FilterEditor: View {
                 }
                 Picker("Status", selection: $store.refinements.verdict) {
                     Text("Any status").tag(nil as Verdict?)
-                    ForEach(Verdict.allCases, id: \.self) { Text($0.displayName).tag(Optional($0)) }
+                    ForEach(Verdict.allCases, id: \.self) { Text($0.suggestionName).tag(Optional($0)) }
                 }
                 Picker("Taken", selection: taken) {
                     ForEach(SearchFilters.Taken.allCases, id: \.self) { Text($0.title).tag($0) }

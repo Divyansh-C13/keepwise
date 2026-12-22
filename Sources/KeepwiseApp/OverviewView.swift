@@ -216,7 +216,7 @@ struct OverviewView: View {
                         .foregroundStyle(by: .value("Suggestion", row.verdict))
                         .cornerRadius(2)
                 }
-                .chartForegroundStyleScale(domain: Verdict.sortOrder.map(\.displayName) + ["No suggestion"],
+                .chartForegroundStyleScale(domain: Verdict.sortOrder.map(\.suggestionName) + ["No suggestion"],
                                            range: Verdict.sortOrder.map(\.color) + [Color.secondary.opacity(0.35)])
                 .chartLegend(.hidden)
                 .chartXAxis(few ? .hidden : .automatic)

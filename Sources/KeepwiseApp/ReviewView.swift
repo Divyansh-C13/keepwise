@@ -138,7 +138,7 @@ struct ReviewView: View {
     private var photo: some View {
         ZStack {
             if let r = record, r.availableForReview, r.kind == .video || r.kind == .audio {
-                PlayerView(url: URL(fileURLWithPath: r.path)).id(r.path).padding(16)
+                MediaPane(url: URL(fileURLWithPath: r.path)).id(r.path).padding(16)
             } else if let image {
                 ZoomablePreview(image: image, label: together ? "Photo \(index + 1)" : record?.filename ?? "File preview", zoom: $zoom)
                     .id(index)

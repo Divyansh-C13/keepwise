@@ -55,6 +55,12 @@ public enum QualityRules {
 }
 
 extension MediaRecord {
+    /// A video in a format macOS has no player for. Nothing is wrong with the file, and reading it again won't help.
+    public var unplayableHere: Bool {
+        kind == .video && ["mkv", "webm", "wmv", "asf", "flv", "f4v", "ogv", "rm", "rmvb", "divx"].contains(ext.lowercased())
+            && errors.contains { $0.hasPrefix("could not read a video frame") }
+    }
+
     /// A blank record with just these people, to ask "would a photo of them be protected?".
     public static func probe(people: [String]) -> MediaRecord {
         var r = MediaRecord(path: "", filename: "", folder: "", kind: .photo, ext: "", sha256: "", sizeBytes: 0)
@@ -277,6 +283,9 @@ public enum Rules {
         }
         if r.errors.contains(where: { $0.hasPrefix("unreadable:") }) {
             return (.review, ["couldn't be read (permissions or a disk error) — will retry on the next scan"])
+        }
+        if r.ai == nil, r.unplayableHere {
+            return (.review, ["macOS can't play \(r.ext.uppercased()) videos; open it in another app to decide"])
         }
         if r.kind.isVisualMedia, r.ai == nil,
            r.errors.contains(where: { $0.hasPrefix("could not decode image") || $0.hasPrefix("could not read a video frame") }) {

@@ -55,6 +55,17 @@ func polishChecks() async throws {
     try await addedFolderChecks()
     try wholeGroupMoveChecks()
     undoStepChecks()
+    unplayableVideoChecks()
+}
+
+/// A video macOS has no player for is explained as that, and is neither a failed read nor "damaged".
+private func unplayableVideoChecks() {
+    var r = MediaRecord(file: URL(fileURLWithPath: "/p/a.mkv"), kind: .video, digest: "abc", size: 9)
+    r.errors = ["could not read a video frame"]
+    check(r.unplayableHere && !LocalPipeline.needsRetry(sha: r.sha256, unit: nil, errors: r.errors))
+    var damaged = MediaRecord(file: URL(fileURLWithPath: "/p/a.mp4"), kind: .video, digest: "abd", size: 9)
+    damaged.errors = r.errors
+    check(!damaged.unplayableHere)
 }
 
 /// Two choices made without a mouse or key event between them are still two Undo steps.

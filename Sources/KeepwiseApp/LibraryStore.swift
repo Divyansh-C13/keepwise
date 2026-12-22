@@ -58,7 +58,7 @@ enum LibraryFilter: Codable, Hashable, Sendable {
         case .unanalysed: "No suggestion"
         case .verdict(.duplicate): "Exact Copies"
         case .verdict(.document): "Marked as Document"
-        case .verdict(let v): v.displayName
+        case .verdict(let v): v.suggestionName
         case .whatsapp: "WhatsApp"
         case .screenshots: "Screenshots"
         case .videos: "Videos"

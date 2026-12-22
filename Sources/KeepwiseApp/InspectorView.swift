@@ -183,7 +183,7 @@ struct RecordDetail: View {
                     Text("Not at its path any more").font(Theme.caption(14)).foregroundStyle(.secondary)
                 }
             } else if record.kind == .video || record.kind == .audio {
-                PlayerView(url: URL(fileURLWithPath: record.path))
+                MediaPane(url: URL(fileURLWithPath: record.path))
             } else if isPDF {
                 PDFPreviewView(url: URL(fileURLWithPath: record.path))
             } else if let preview {
@@ -199,7 +199,7 @@ struct RecordDetail: View {
                 VStack(spacing: 8) {
                     Image(systemName: record.kind.symbol).font(.system(size: Theme.sz(34), weight: .light)).foregroundStyle(.secondary)
                     Text("Preview unavailable").font(Theme.caption(14)).foregroundStyle(.secondary)
-                    if let firstErr = record.errors.first {
+                    if let firstErr = record.plainErrors.first {
                         Text(firstErr).font(.system(size: Theme.sz(11))).foregroundStyle(.tertiary).multilineTextAlignment(.center).lineLimit(2).padding(.horizontal, 16)
                     }
                     Button("Open in Default App") { NSWorkspace.shared.open(URL(fileURLWithPath: record.path)) }
@@ -271,7 +271,7 @@ struct RecordDetail: View {
                         .buttonStyle(.link).help(dup)
                     }
                 } else if let u = record.userVerdict {
-                    if let aiVerdict = record.ai?.verdict, aiVerdict != u { Text("AI suggested \(aiVerdict.displayName).") }
+                    if let aiVerdict = record.ai?.verdict, aiVerdict != u { Text("AI suggested \(aiVerdict.suggestionName).") }
                 } else if let why = record.verdictExplanation {
                     Text(why)
                 }
@@ -296,10 +296,9 @@ struct RecordDetail: View {
             banner("lock.shield.fill", Theme.brick, "Private — never sent to AI",
                    "Looks like secrets or other people's personal data. Keepwise never marks it for cleanup automatically.")
         }
-        if let firstErr = record.errors.first {
+        if !record.plainErrors.isEmpty, !record.unplayableHere {
             banner("exclamationmark.triangle.fill", Theme.marigold, "Couldn't read everything in this file",
-                   record.errors.prefix(3).joined(separator: "\n") + (record.errors.count > 3 ? "\n…" : ""))
-                .accessibilityLabel("File read issue: \(firstErr)")
+                   record.plainErrors.prefix(3).joined(separator: "\n"))
         }
     }
 
@@ -950,6 +949,54 @@ struct ProbBar: View {
             }
         }
         .frame(height: 5)
+    }
+}
+
+private extension MediaRecord {
+    /// What went wrong while reading the file, in words that help.
+    var plainErrors: [String] {
+        var out: [String] = []
+        for e in errors {
+            let text = if e.hasPrefix("could not decode image") { "The picture can't be opened. It may be damaged." }
+                else if e.hasPrefix("could not read a video frame") { "The video can't be opened. It may be damaged." }
+                else if e.hasPrefix("could not read audio") { "The recording can't be played. It may be damaged." }
+                else if e.hasPrefix("unreadable:") { "macOS didn't let Keepwise read it:" + e.dropFirst("unreadable:".count) }
+                else if e.hasPrefix("vision:") { "Some of the checks on this Mac didn't finish." }
+                else { e.prefix(1).uppercased() + e.dropFirst() }
+            if !out.contains(text) { out.append(text) }
+        }
+        return out
+    }
+}
+
+/// A video or recording with its controls, or a plain explanation when macOS has no way to play it (MKV, WMV, some AVI).
+struct MediaPane: View {
+    let url: URL
+    @State private var playable = true
+
+    var body: some View {
+        Group {
+            if playable {
+                PlayerView(url: url)
+            } else {
+                VStack(spacing: 10) {
+                    Image(systemName: "play.slash").font(.system(size: Theme.sz(34), weight: .light)).foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    Text("macOS can’t play this \(url.pathExtension.uppercased()) file").font(Theme.caption(15))
+                    Text("Another app, such as VLC or IINA, may be able to.")
+                        .font(.system(size: Theme.sz(12))).foregroundStyle(.secondary)
+                    Button("Open in Another App") { NSWorkspace.shared.open(url) }.scaledButton()
+                }
+                .multilineTextAlignment(.center).padding(16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .task(id: url) {
+            playable = true
+            // Only a clear "no" counts: a slow or sleeping drive keeps the player.
+            if let answer = try? await AVURLAsset(url: url).load(.isPlayable) { playable = answer }
+            else if ["mkv", "wmv", "flv", "webm", "ogv", "ogg"].contains(url.pathExtension.lowercased()) { playable = false }
+        }
     }
 }
 
