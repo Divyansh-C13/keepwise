@@ -100,12 +100,16 @@ To build the same universal, ad-hoc signed `dist/Keepwise.zip` that releases shi
 
 ## Getting started
 
-1. Open Keepwise and choose a folder or drive. Not ready? **Try Sample Photos** shows how reviewing works without touching your files.
-2. The first scan reads every file in that folder, on your Mac. Big drives take a while, and you can start reviewing before it finishes.
-3. On **Home**, choose **Review** to go through suggestions one by one. Each says why, and choices are only labels: nothing moves.
-4. When you are happy, choose **Move to Cleanup…**, check the list and pick a folder. Each batch can be put back from **Recovery**, or sent to the Trash there once you are sure.
-5. Optional: right-click a folder and choose **What's in This Folder…** if it holds a project, samples or papers instead of family photos.
-6. Optional: set up AI for better suggestions and short descriptions.
+<p align="center">
+  <img src="docs/images/setup.png" width="70%" alt="First screen: check files on this Mac only, or with AI too">
+</p>
+
+1. Open Keepwise and choose how files are checked: on this Mac only, or with AI too. Not sure? Start on this Mac only; AI can be added at any time.
+2. Choose a folder or drive. Not ready? **Try Sample Photos** shows how reviewing works without touching your files.
+3. The first scan reads every file in that folder, on your Mac. Big drives take a while, and you can start reviewing before it finishes.
+4. On **Home**, choose **Review** to go through suggestions one by one. Each says why, and choices are only labels: nothing moves.
+5. When you are happy, choose **Move to Cleanup…**, check the list and pick a folder. Each move can be put back from **Recovery**, or sent to the Trash there once you are sure.
+6. Optional: right-click a folder and choose **What's in This Folder…** if it holds a project, samples or papers instead of family photos.
 
 Added photos since? **File → Check for New Files** looks through every folder you added.
 

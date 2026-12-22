@@ -394,7 +394,7 @@ struct ContentView: View {
     private func chooseFolder() {
         let p = NSOpenPanel()
         p.canChooseDirectories = true; p.canChooseFiles = false; p.allowsMultipleSelection = true
-        p.message = "Choose one or more folders to scan — your originals stay right where they are"
+        p.message = "Choose one or more folders to scan. Your originals stay right where they are."
         p.prompt = "Scan"
         if let f = store.folders.first?.0 { p.directoryURL = URL(fileURLWithPath: f).deletingLastPathComponent() }
         // Your choice: also keep AI results and choices on the drive, so the library can be rebuilt from it.
