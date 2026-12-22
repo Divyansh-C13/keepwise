@@ -250,7 +250,7 @@ struct RecordDetail: View {
             HStack(spacing: 8) {
                 // The lit button below says which one it is; a copy has no button of its own.
                 if record.effectiveVerdict == .duplicate { VerdictPill(verdict: .duplicate) }
-                Text(record.reviewSource).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(record.userVerdict == nil && record.effectiveVerdict == .review ? "Needs a look from you" : record.reviewSource).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
                 if record.userVerdict != nil {
                     Button("Clear") { store.setVerdict(nil, for: [record.path]) }.buttonStyle(.link)
@@ -258,7 +258,8 @@ struct RecordDetail: View {
                 }
             }
             .font(.system(size: Theme.sz(12), weight: .medium))
-            VerdictControl(current: record.effectiveVerdict) { v in
+            // "Needs a look" is a question, not a suggestion to put it off, so no button is lit for it.
+            VerdictControl(current: record.effectiveVerdict == .review ? record.userVerdict : record.effectiveVerdict) { v in
                 store.setVerdict(v == record.userVerdict ? nil : v, for: [record.path])
             }
             Group {

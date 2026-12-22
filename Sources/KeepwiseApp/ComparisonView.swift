@@ -139,7 +139,7 @@ struct ComparisonView: View {
                 }
             VStack(alignment: .leading, spacing: 4) {
                 Text(r.filename).fontWeight(.semibold).lineLimit(2).truncationMode(.middle).help(r.filename)
-                if let verdict = r.effectiveVerdict { VerdictPill(verdict: verdict) }
+                if let verdict = r.effectiveVerdict { VerdictPill(verdict: verdict, chosen: r.userVerdict != nil) }
             }
             if showFolder {
                 Label((r.folder as NSString).lastPathComponent, systemImage: "folder")
