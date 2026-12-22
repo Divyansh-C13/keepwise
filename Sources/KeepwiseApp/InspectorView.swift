@@ -318,7 +318,9 @@ struct RecordDetail: View {
     }
 
     @ViewBuilder private var paperwork: some View {
-        if let e = record.expires {
+        // Left out when the reason under the choice buttons already gives this date.
+        if let e = record.ticketDay ?? record.expires,
+           record.userVerdict != nil || record.verdictExplanation?.contains(e.formatted(.dateTime.day().month(.abbreviated).year())) != true {
             let past = e < Date()
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: past ? "calendar.badge.exclamationmark" : "calendar.badge.clock")
@@ -333,7 +335,7 @@ struct RecordDetail: View {
         let day = e.formatted(.dateTime.day().month(.abbreviated).year())
         let rel = e.formatted(.relative(presentation: .named))
         switch record.docClass {
-        case "ticket", "boarding_pass": return past ? "Ticket for \(day) — trip is over" : "Ticket for \(day) — \(rel)"
+        case "ticket": return past ? "The trip was on \(day)" : "The trip is on \(day) (\(rel))"
         case "offer": return past ? "Offer ended \(day)" : "Offer ends \(day) (\(rel))"
         default: return past ? "Stopped being useful \(rel) (\(day))" : "Useful until \(day) (\(rel))"
         }
@@ -463,11 +465,12 @@ struct RecordDetail: View {
 
     private var notAnalysed: some View {
         FlowLayout(spacing: 10) {
-            Text(record.kind.aiReadable ? "The AI hasn't looked at this one yet." : "Judged on this Mac — the AI doesn't read this kind of file.")
+            Text(record.kind.aiReadable ? "The AI hasn't looked at this one yet." : "Judged on this Mac. The AI doesn't read this kind of file.")
                 .font(.system(size: Theme.sz(12.5))).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if record.kind.aiReadable {
                 Button("Check with AI") { jobs.analyze(store: store, paths: [record.path]) }
+                    .scaledButton()
                     .disabled(jobs.running || offline || record.missing == true)
             }
         }
@@ -583,7 +586,7 @@ struct RecordDetail: View {
                     kv("Faces", record.vision.faceCount > 0 ? "\(record.vision.faceCount)" : nil)
                     kv("Apple sees", record.vision.labels.prefix(5).map { $0.label.replacingOccurrences(of: "_", with: " ") }.joined(separator: ", ").nilIfEmpty)
                     kv("Date from", record.bestDateSource.map { ["exif": "Camera", "takeout": "Google Photos", "quicktime": "Video metadata",
-                                                                  "filename": "File name", "file": "File date"][$0] ?? $0 })
+                                                                  "filename": "File name", "file": "File date", "document": "The document", "folder": "Its newest file"][$0] ?? $0 })
                 }
                 if !record.vision.text.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
@@ -600,12 +603,13 @@ struct RecordDetail: View {
                 let unavailable = offline || record.missing == true
                 FlowLayout(spacing: 8) {
                     Button("Open") { NSWorkspace.shared.open(URL(fileURLWithPath: record.path)) }.disabled(unavailable)
-                    Button("Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: record.path)]) }.disabled(unavailable)
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: record.path)]) }.disabled(unavailable)
                     SafeShareButton(paths: [record.path]).disabled(unavailable)
-                    if record.kind.aiReadable && !store.config.localOnly && !simple {
+                    if record.ai != nil, record.kind.aiReadable && !store.config.localOnly && !simple {
                         Button("Check again") { jobs.analyze(store: store, paths: [record.path]) }.disabled(jobs.running || unavailable)
                     }
                 }
+                .scaledButton()
             }
         }
     }
@@ -888,7 +892,7 @@ struct VerdictControl: View {
     let current: Verdict?
     let set: (Verdict) -> Void
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: Theme.sz(74)), spacing: 6)], spacing: 6) {
+        EvenRows(spacing: 6) {
             ForEach([Verdict.keep, .review, .junk, .document], id: \.self) { v in
                 let on = current == v
                 Button { withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { set(v) } } label: {
@@ -896,7 +900,7 @@ struct VerdictControl: View {
                         Image(systemName: v.symbol).font(.system(size: Theme.sz(13), weight: .semibold))
                         Text(v.displayName).font(.system(size: Theme.sz(11.5), weight: .medium)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     }
-                    .frame(maxWidth: .infinity).padding(.vertical, 8)
+                    .padding(.horizontal, 4).frame(maxWidth: .infinity).padding(.vertical, 8)
                     .foregroundStyle(on ? Color.white : v.color)
                     .background(on ? AnyShapeStyle(v.buttonFill) : AnyShapeStyle(v.color.opacity(0.12)), in: RoundedRectangle(cornerRadius: 8))
                     .contentShape(Rectangle())

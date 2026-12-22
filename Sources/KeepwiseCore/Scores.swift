@@ -160,7 +160,7 @@ public enum Scores {
         if C > 0, let city { why.append((w.relevance * 0.7 * C * 0.7, "taken in \(city), where you are now")) }
         if let jWhy, !(X > 0 && jWhy == phrase(.outdated)) { why.append((-junkTerm, jWhy)) }
         if X > 0, let e = r.expires {
-            why.append((-w.expiry * X, "\(docName(r.docClass) ?? "document") expired \(monthYear(e))"))
+            why.append((-w.expiry * X, r.ticketDay.map { "trip was in \(monthYear($0))" } ?? "\(docName(r.docClass) ?? "document") expired \(monthYear(e))"))
         }
         if aiTerm != 0, let k = d?.keep { why.append((aiTerm * 0.8, "AI: \(Int((k * 100).rounded()))% worth keeping")) }
         if let priorWhy, abs(prior) >= 0.3 { why.append((prior, priorWhy)) }

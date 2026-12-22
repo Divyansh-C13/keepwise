@@ -352,3 +352,11 @@ public enum DateScanner {
         return nil
     }
 }
+
+extension MediaRecord {
+    /// The day a ticket was for. `expires` is later: tickets are worth keeping for six months after the trip (see `retention`).
+    public var ticketDay: Date? {
+        guard docClass == "ticket", let expires else { return nil }
+        return Calendar.current.date(byAdding: .month, value: -6, to: expires)
+    }
+}

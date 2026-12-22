@@ -185,28 +185,29 @@ private struct ShortcutHost: ViewModifier {
                 if inReview { ShortcutHostState.activeSheetHostCount += 1 }
                 guard monitor == nil else { return }
                 monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-                    MainActor.assumeIsolated {
+                    let handled = MainActor.assumeIsolated { () -> Bool in
                         guard event.characters == "?", event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
                               let window = event.window, window.isKeyWindow,
                               !(window.firstResponder is NSTextView),
-                              !showing else { return event }
+                              !showing else { return false }
                         if inReview {
-                            guard window.sheetParent != nil else { return event }
+                            guard window.sheetParent != nil else { return false }
                             showing = true
-                            return nil
+                            return true
                         } else {
-                            guard ShortcutHostState.activeSheetHostCount == 0 else { return event }
+                            guard ShortcutHostState.activeSheetHostCount == 0 else { return false }
                             if window == NSApp.mainWindow && window.sheetParent == nil {
                                 showing = true
-                                return nil
+                                return true
                             }
                             if window.sheetParent != nil {
                                 ShortcutGuidePanel.shared.toggle()
-                                return nil
+                                return true
                             }
-                            return event
+                            return false
                         }
                     }
+                    return handled ? nil : event
                 }
             }
             .onDisappear {
