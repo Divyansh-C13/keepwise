@@ -154,6 +154,9 @@ public final class LocalPipeline {
             }
             if !item.isRoot {
                 let kids = children.map(\.lastPathComponent)
+                // Our own cleanup folder on a scanned drive: what you moved out must not come back as new files.
+                if dir.lastPathComponent == LibraryActions.cleanupFolderName,
+                   kids.contains(where: { k in Keepwise.ownFiles.contains { k.hasPrefix($0) } }) { continue }
                 switch UnitDetector.classify(dir: dir, children: kids, isPackage: item.isPackage, contentType: item.contentType) {
                 case .skip: continue
                 case .descend(let m): mark = m ?? mark

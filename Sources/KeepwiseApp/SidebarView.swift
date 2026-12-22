@@ -14,6 +14,9 @@ struct SidebarView: View {
                 row(.overview, "square.grid.3x3.topleft.filled", tint: Theme.indigo)
                 row(.all, "photo.on.rectangle.angled", tint: Theme.indigo)
                 row(.needsEyes, "eye.circle.fill", tint: Theme.marigold)
+                if (store.counts[.postponed] ?? 0) > 0 || store.filter == .postponed {
+                    row(.postponed, "clock", tint: Theme.marigold)
+                }
                 if (store.counts[.verdict(.duplicate)] ?? 0) > 0 || store.filter == .verdict(.duplicate) {
                     row(.verdict(.duplicate), "square.on.square", tint: Theme.mauve)
                 }
@@ -111,7 +114,7 @@ struct SidebarView: View {
         .listStyle(.sidebar)
         // macOS sets the sidebar's row text itself; at the bigger text sizes ask it for its large rows.
         .environment(\.sidebarRowSize, Theme.textSizeIndex >= 1 ? .large : .medium)
-        .safeAreaInset(edge: .bottom, spacing: 0) { if !store.isNew { freedFooter } }
+        .safeAreaInset(edge: .bottom, spacing: 0) { if store.freedBytes > 0 { freedFooter } }
     }
 
     @ViewBuilder private var filters: some View {
@@ -123,8 +126,8 @@ struct SidebarView: View {
                     smart(.paperwork, always: true)
                 }
                 if (store.counts[.unanalysed] ?? 0) > 0 || store.filter == .unanalysed { row(.unanalysed, "hourglass", tint: .secondary) }
-                ForEach([Verdict.review, .document], id: \.self) { v in
-                    if (store.counts[.verdict(v)] ?? 0) > 0 || store.filter == .verdict(v) { row(.verdict(v), v.sidebarSymbol, tint: v.color) }
+                if (store.counts[.verdict(.document)] ?? 0) > 0 || store.filter == .verdict(.document) {
+                    row(.verdict(.document), Verdict.document.sidebarSymbol, tint: Verdict.document.color)
                 }
             }
             let issueRows = IssueKind.sidebarOrder.filter { (store.issueCounts[$0] ?? 0) > 0 }
@@ -158,12 +161,18 @@ struct SidebarView: View {
                     }
                 }
             }
-            Section(header: SidebarHeader("Found on this Mac")) {
-                row(.whatsapp, "message.fill", tint: Theme.whatsapp)
-                if (store.counts[.screenshots] ?? 0) > 0 { row(.screenshots, "iphone", tint: .secondary) }
-                row(.videos, "video.fill", tint: .secondary)
-                row(.people, "person.2.fill", tint: .secondary)
-                row(.located, "mappin.and.ellipse", tint: .secondary)
+            let details = [LibraryFilter.whatsapp, .screenshots, .people, .located].filter { (store.counts[$0] ?? 0) > 0 || store.filter == $0 }
+            if !details.isEmpty {
+                Section(header: SidebarHeader("Sources and details")) {
+                    ForEach(details, id: \.self) { f in
+                        switch f {
+                        case .whatsapp: row(f, "message.fill", tint: Theme.whatsapp)
+                        case .screenshots: row(f, "iphone", tint: .secondary)
+                        case .people: row(f, "person.2.fill", tint: .secondary)
+                        default: row(f, "mappin.and.ellipse", tint: .secondary)
+                        }
+                    }
+                }
             }
             if !store.categories.isEmpty {
                 Section(header: SidebarHeader("What's in them")) {
@@ -220,12 +229,12 @@ struct SidebarView: View {
             openWindow(id: "activity")
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: store.freedBytes > 0 ? "archivebox.fill" : "archivebox").foregroundStyle(Theme.leaf).font(.system(size: Theme.sz(13)))
+                Image(systemName: "archivebox.fill").foregroundStyle(Theme.leaf).font(.system(size: Theme.sz(13)))
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(store.freedBytes > 0 ? store.freedBytes.bytesText : "Nothing moved to Cleanup")
-                        .font(Theme.caption(store.freedBytes > 0 ? 16 : 13, weight: .semibold)).monospacedDigit()
+                    Text(store.freedBytes.bytesText)
+                        .font(Theme.caption(16, weight: .semibold)).monospacedDigit()
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(store.freedBytes > 0 ? "moved to Cleanup · Open Recovery" : "Open Activity & Recovery")
+                    Text("moved to Cleanup · Open Recovery")
                         .font(.system(size: Theme.sz(10.5))).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }

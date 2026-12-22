@@ -448,6 +448,8 @@ public enum ScoreSQL {
     public static let photoExport = "kind IN ('photo','video') AND +sensitive IS NULL AND +unit IS NULL AND \(live)"
     public static let familyReview = "kind='photo' AND sensitive IS NULL AND unit IS NULL AND user_verdict IS NULL AND \(live)"
     public static let homeReview = "user_verdict IS NULL AND \(live)"
+    /// "Decide Later": looked at, put off, still in place.
+    public static let postponed = "user_verdict='review' AND \(live)"
     /// Kept photos and videos left out of an export because they are private.
     public static let privatePhotoExport = "kind IN ('photo','video') AND +sensitive IS NOT NULL AND +unit IS NULL AND \(live)"
     /// Σ exp(−ln2·age/30) per folder, with the age taken at mid-week of 26 weekly buckets (SQLite may lack exp()).

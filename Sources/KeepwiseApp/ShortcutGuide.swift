@@ -52,6 +52,7 @@ private struct ShortcutGuide: View {
             ("Review", [
                 simple ? ("Keep / Skip / Mark for Cleanup", "K / S / J") : ("Keep / Decide Later / Mark for Cleanup / Document", "K / R / J / D"),
                 ("Previous / Skip", "← / →"),
+                ("Compare similar shots", "C"),
                 ("Open in default app", "O"),
                 ("Undo last decision", "⌘ Z"),
                 ("Finish review", "Esc")

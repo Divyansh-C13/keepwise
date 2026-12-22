@@ -23,7 +23,7 @@ struct ActivityView: View {
                     RecentChanges()
                 } else {
                     moves
-                    if !store.config.localOnly { usageLink }
+                    if store.config.cloudAISetUp { usageLink }
                     if !jobs.log.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Details of this session").font(Theme.caption(16))
@@ -290,9 +290,11 @@ struct ActivityView: View {
                 .disabled(jobs.running)
                 .help("Verify these files and move them to Finder’s Trash")
         }
-        Button("Put Back") { putBack(b.log, store: store, jobs: jobs) }
-            .disabled(b.stillMoved == 0 || jobs.running)
-            .help("Move these files back to where they were and point the library at them again")
+        if b.stillMoved > 0 {
+            Button("Put Back") { putBack(b.log, store: store, jobs: jobs) }
+                .disabled(jobs.running)
+                .help("Move these files back to where they were")
+        }
     }
 
     private func recycleBatch(_ b: MoveBatch) {

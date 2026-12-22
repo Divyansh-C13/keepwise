@@ -349,8 +349,9 @@ final class JobRunner {
         outcome = status
         networkJob = false; firstScan = false
         running = false; cancelling = false; title = msg; detail = ""; startedAt = nil
-        note(msg)
+        if !msg.isEmpty { note(msg) }
         (store ?? self.store)?.jobFinished()
+        guard !msg.isEmpty else { return }
         let announcement: String
         switch status {
         case .complete:

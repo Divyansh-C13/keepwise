@@ -33,6 +33,18 @@ public enum LibraryActions {
     }
 
     /// Rejects dangerous system or user-root destinations (e.g., `/`, `~`, `~/.Trash`, `/System`, `~/Library`).
+    public static let cleanupFolderName = "Keepwise Cleanup"
+
+    /// Where to offer to move these files: the folder used last time if it is on the same drive as they are, else a
+    /// "Keepwise Cleanup" folder at the top of that drive (your home folder on the Mac's own disk). Staying on the
+    /// drive makes a move instant, and never fills the Mac with files from a bigger disk.
+    public static func suggestedCleanupFolder(for paths: [String], used: [String],
+                                              exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> URL {
+        let drive = paths.first.flatMap(DriveRecovery.volume)
+        if let last = used.first(where: { DriveRecovery.volume($0) == drive && exists($0) }) { return URL(fileURLWithPath: last, isDirectory: true) }
+        return URL(fileURLWithPath: drive ?? NSHomeDirectory(), isDirectory: true).appendingPathComponent(cleanupFolderName, isDirectory: true)
+    }
+
     public static func destinationRejectionReason(_ destination: URL) -> String? {
         let std = destination.standardizedFileURL.path
         let resolved = destination.resolvingSymlinksInPath().standardizedFileURL.path

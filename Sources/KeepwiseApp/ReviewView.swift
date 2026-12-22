@@ -40,6 +40,11 @@ struct ReviewView: View {
     @State private var completed = false
     @State private var problem: String?
     @State private var confirmKeepChange = false
+    /// The current photo and the others like it.
+    @State private var similar: [MediaRecord] = []
+    @State private var comparison: ComparisonRequest?
+    /// Files that got their label in Compare: no need to ask about them again.
+    @State private var settled = Set<String>()
 
     private let sheetSize: CGSize = {
         let f = NSApp.libraryWindow?.contentLayoutRect.size ?? CGSize(width: 1200, height: 800)
@@ -66,6 +71,7 @@ struct ReviewView: View {
         .interactiveDismissDisabled()
         .shortcutGuide(inReview: true, together: together)
         .task(id: index) { await load() }
+        .sheet(item: $comparison, onDismiss: afterComparing) { ComparisonView(request: $0).environment(store).textSizeRoot() }
         .confirmationDialog("Change your Keep choice to Mark for Cleanup?", isPresented: $confirmKeepChange) {
             Button("Mark for Cleanup", role: .destructive) { decide(.junk) }
             Button("Leave as Keep", role: .cancel) {}
@@ -171,6 +177,7 @@ struct ReviewView: View {
                         Text(why).font(.system(size: Theme.sz(13))).foregroundStyle(.secondary)
                     }
                 }
+                if similar.count > 1 { similarShots(r) }
                 if let d = r.ai?.description?.description {
                     Text(d).font(.system(size: Theme.sz(13.5))).lineSpacing(3)
                 }
@@ -193,6 +200,39 @@ struct ReviewView: View {
             .padding(18)
         }
         .background(Color.white.opacity(0.04))
+    }
+
+    /// "One of 4 similar shots": deciding on them side by side is quicker than one after another.
+    private func similarShots(_ r: MediaRecord) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text("One of \(similar.count.formatted()) similar shots").font(.system(size: Theme.sz(13), weight: .semibold))
+            HStack(spacing: 4) {
+                ForEach(similar.prefix(5), id: \.path) { s in
+                    SimilarThumb(record: s, current: s.path == r.path)
+                }
+            }
+            .accessibilityHidden(true)
+            Button { comparison = ComparisonRequest(paths: [r.path], group: r.nearDuplicateGroup) } label: {
+                Label("Compare Them…", systemImage: "rectangle.split.2x1")
+            }
+            .keyboardShortcut("c", modifiers: []).scaledButton()
+            .help("See them side by side and keep the best (C)")
+        }
+        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func afterComparing() {
+        let paths = similar.map(\.path), current = record?.path
+        Task {
+            await store.comparisonWork?.value
+            let now = await store.reader.records(paths)
+            settled.formUnion(now.filter { $0.userVerdict != nil }.map(\.path))
+            guard let current, record?.path == current, let fresh = now.first(where: { $0.path == current }) else { return }
+            record = fresh
+            similar = now
+            if settled.contains(current) { advance() }
+        }
     }
 
     private var keys: some View {
@@ -334,6 +374,11 @@ struct ReviewView: View {
             return
         }
         record = item
+        if !together, let group = item.nearDuplicateGroup {
+            let found = (try? await store.reader.comparisonRecords(ComparisonRequest(paths: [path], group: group))) ?? []
+            guard !Task.isCancelled else { return }
+            similar = found
+        }
         for next in records.dropFirst() where next.kind == .photo && next.availableForReview && next.unit == nil && (!together || next.canReviewTogether) {
             await ThumbnailStore.shared.prefetch(path: next.path, sha: next.sha256, kind: next.kind, size: 2000)
         }
@@ -425,8 +470,7 @@ struct ReviewView: View {
     }
 
     private func advance(announcementPrefix: String? = nil) {
-        if index + 1 < queue.count {
-            let next = index + 1
+        if let next = (index + 1..<max(index + 1, queue.count)).first(where: { !settled.contains(queue[$0]) }) {
             if let prefix = announcementPrefix {
                 VoiceOver.announce("\(prefix). Item \(next + 1) of \(queue.count)")
             }
@@ -444,6 +488,7 @@ struct ReviewView: View {
         guard queue.indices.contains(next) else { return }
         image = nil
         record = nil
+        similar = []
         previewLoaded = false
         zoom = PreviewZoom()
         index = next
@@ -456,6 +501,24 @@ struct ReviewView: View {
     private func open() {
         guard !together, let record, record.availableForReview else { return }
         NSWorkspace.shared.open(URL(fileURLWithPath: record.path))
+    }
+}
+
+private struct SimilarThumb: View {
+    let record: MediaRecord
+    let current: Bool
+    @State private var image: NSImage?
+    var body: some View {
+        Color.white.opacity(0.08).frame(width: 48, height: 48)
+            .overlay { if let image { Image(nsImage: image).resizable().scaledToFill() } }
+            .clipShape(RoundedRectangle(cornerRadius: 5))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.white, lineWidth: current ? 2 : 0))
+            .overlay(alignment: .topTrailing) {
+                if record.bestOfGroup == true {
+                    Image(systemName: "star.circle.fill").font(.system(size: 13)).foregroundStyle(.white, Theme.marigold).padding(2)
+                }
+            }
+            .task(id: record.path) { image = await ThumbnailStore.shared.thumbnail(path: record.path, sha: record.sha256, kind: record.kind) }
     }
 }
 

@@ -46,7 +46,7 @@ enum LibraryFilter: Codable, Hashable, Sendable {
     case category(String), place(String), person(String), personCluster(Int64, String), folder(String)
     case issue(IssueKind), protected, tag(String), toConfirm, kind(MediaKind)
     // Smart views
-    case safeToClear, needsEyes, bigStale, expiring, paperwork, units, sensitive, missing
+    case safeToClear, needsEyes, postponed, bigStale, expiring, paperwork, units, sensitive, missing
     case docClass(String), unitKind(String)
 
     var title: String {
@@ -57,6 +57,7 @@ enum LibraryFilter: Codable, Hashable, Sendable {
         case .all: "All Files"
         case .unanalysed: "No suggestion"
         case .verdict(.duplicate): "Exact Copies"
+        case .verdict(.document): "Marked as Document"
         case .verdict(let v): v.displayName
         case .whatsapp: "WhatsApp"
         case .screenshots: "Screenshots"
@@ -76,6 +77,7 @@ enum LibraryFilter: Codable, Hashable, Sendable {
         case .kind(let k): k.title
         case .safeToClear: "Suggested Cleanup"
         case .needsEyes: "To Review"
+        case .postponed: "Decide Later"
         case .bigStale: "Big & unused"
         case .expiring: "Out of date"
         case .paperwork: "Documents"
@@ -100,6 +102,7 @@ enum LibraryFilter: Codable, Hashable, Sendable {
         switch self {
         case .safeToClear: "Low-scoring cleanup suggestions. Check these files before moving them."
         case .needsEyes: "Files you haven't decided on yet, the ones that need you most first."
+        case .postponed: "You put these off. They wait here until you're ready."
         case .verdict(.duplicate): "Each one is identical to a file you keep somewhere else. Select it to see where the original is."
         case .verdict(.junk): "Suggested for cleanup, or marked by you. They stay where they are until you move them."
         case .nearDuplicates: "Several photos of the same moment. The star marks the best one."
@@ -107,7 +110,7 @@ enum LibraryFilter: Codable, Hashable, Sendable {
         case .unanalysed: "Nothing stood out about these on this Mac. Cloud AI can take a closer look, if you want it to."
         case .bigStale: "The largest files you haven't touched in a long time."
         case .expiring: "Tickets, offers and documents whose recorded expiry date has passed."
-        case .paperwork: "Recognised documents, grouped by type."
+        case .paperwork: "Tickets, bills, IDs, agreements and other papers Keepwise recognised."
         case .units: "Code projects, build outputs, apps and libraries, each judged as one item."
         case .sensitive: "Keys, password exports, contacts and chats. Never sent to AI, never marked for cleanup automatically."
         case .missing: "No longer at their path: moved or deleted outside Keepwise."
@@ -149,6 +152,7 @@ enum LibraryFilter: Codable, Hashable, Sendable {
         case .kind(let k): ("kind=?", [k.rawValue])
         case .safeToClear: ("verdict='junk' AND " + ScoreSQL.cleanupEligibility, [])
         case .needsEyes: (ScoreSQL.homeReview, [])
+        case .postponed: (ScoreSQL.postponed, [])
         case .bigStale: ("size_bytes>=\(Self.bigMin) AND (relevance<0.2 OR relevance IS NULL) AND \(Self.inPlace)", [])
         case .expiring: (Self.expiredSQL, [])
         case .paperwork: ("doc_class IS NOT NULL", [])
@@ -1250,8 +1254,11 @@ final class LibraryStore {
         }
     }
 
+    /// The labels a comparison is saving, so Review can wait for them before it goes on.
+    private(set) var comparisonWork: Task<Void, Never>?
+
     func applyComparison(_ changes: [String: Verdict?], winner: MediaRecord, records: [MediaRecord]) {
-        Task {
+        comparisonWork = Task {
             do {
                 let old = try await writer.restore(changes, comparison: (winner, records))
                 guard !old.isEmpty else { reload(); return }
@@ -1416,6 +1423,7 @@ final class LibraryStore {
             switch filter {
             case .verdict(let fv): return v != fv
             case .needsEyes: return true
+            case .postponed: return v != .review
             case .safeToClear: return v != .junk
             case .unanalysed: return true
             default: return false
@@ -1549,6 +1557,8 @@ struct DaySection: Identifiable, Sendable {
                 bucket.append(i)
             }
             flush()
+            // Three headings with one file under each say less than the files do: their labels already name the type.
+            if out.count > 1, items.count < out.count * 3 { return [DaySection(id: "all", title: "", subtitle: nil, items: items)] }
             return out
         case .day:
             break

@@ -46,8 +46,54 @@ private func accountNameChecks() {
     check(KeyStore.names("KeepwiseDev.anthropic") == ["KeepwiseDev.anthropic"])
 }
 
-func polishChecks() throws {
+func polishChecks() async throws {
     dateHeadingChecks()
     try toReviewChecks()
     accountNameChecks()
+    dateRangeChecks()
+    try await cleanupFolderChecks()
+}
+
+/// Cleanup goes to the drive the files are on, and what was moved there never comes back as new files.
+private func cleanupFolderChecks() async throws {
+    let home = NSHomeDirectory()
+    func suggest(_ p: String, _ used: [String] = [], exists: Bool = true) -> String {
+        LibraryActions.suggestedCleanupFolder(for: [p], used: used, exists: { _ in exists }).path
+    }
+    check(suggest("\(home)/Pictures/a.jpg") == "\(home)/Keepwise Cleanup")
+    check(suggest("/Volumes/Photos/x/a.jpg") == "/Volumes/Photos/Keepwise Cleanup")
+    check(suggest("/Volumes/Photos/x/a.jpg", ["\(home)/Old", "/Volumes/Photos/Out"]) == "/Volumes/Photos/Out")
+    check(suggest("/Volumes/Photos/x/a.jpg", ["\(home)/Old"]) == "/Volumes/Photos/Keepwise Cleanup")
+    check(suggest("\(home)/a.jpg", ["\(home)/Gone"], exists: false) == "\(home)/Keepwise Cleanup")
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    do {
+        let photos = root.appendingPathComponent("photos"), out = photos.appendingPathComponent("Keepwise Cleanup")
+        let mine = photos.appendingPathComponent("trip/Keepwise Cleanup")   // same name, but not made by a move
+        for d in [out, mine] { try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true) }
+        try Data("kept".utf8).write(to: photos.appendingPathComponent("a.txt"))
+        try Data("moved".utf8).write(to: out.appendingPathComponent("b.txt"))
+        try Data("{}".utf8).write(to: out.appendingPathComponent("keepwise-moves-1.jsonl"))
+        try Data("mine".utf8).write(to: mine.appendingPathComponent("c.txt"))
+        let db = try Database(url: root.appendingPathComponent("lib.sqlite"))
+        _ = try await LocalPipeline(db: db).scan(photos)
+        check(try db.query("SELECT filename f FROM media ORDER BY f").compactMap { $0["f"] as? String } == ["a.txt", "c.txt"])
+    }
+}
+
+/// The ready-made date ranges in Filters mean what they say, and are recognised again when a filter comes back.
+private func dateRangeChecks() {
+    var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "Asia/Kolkata")!
+    let now = cal.date(from: DateComponents(year: 2026, month: 3, day: 5, hour: 14))!
+    func day(_ y: Int, _ m: Int, _ d: Int) -> Date { cal.date(from: DateComponents(year: y, month: m, day: d))! }
+    let last = SearchFilters.dates(.lastYear, now: now, calendar: cal)
+    check(last.from == day(2025, 1, 1) && last.through == day(2025, 12, 31))
+    let month = SearchFilters.dates(.last30, now: now, calendar: cal)
+    check(month.from == day(2026, 2, 3) && month.through == nil)
+    for t in SearchFilters.Taken.allCases {
+        var f = SearchFilters(); (f.from, f.through) = SearchFilters.dates(t, now: now, calendar: cal)
+        check(f.taken(now: now, calendar: cal) == t)
+    }
+    var f = SearchFilters(); f.from = day(2024, 1, 1)
+    check(f.taken(now: now, calendar: cal) == .custom)
 }
