@@ -447,7 +447,9 @@ public enum ScoreSQL {
     /// (ID scans, keys, medical), non-photo files (documents, audio, keys) or folder units (a whole Photos library).
     public static let photoExport = "kind IN ('photo','video') AND +sensitive IS NULL AND +unit IS NULL AND \(live)"
     public static let familyReview = "kind='photo' AND sensitive IS NULL AND unit IS NULL AND user_verdict IS NULL AND \(live)"
-    public static let homeReview = "user_verdict IS NULL AND \(live)"
+    /// "To Review": files that need a decision, being the ones with no suggestion, an unsure one or a cleanup one.
+    /// Exact copies have their own page, and a suggested Keep or Document needs nothing from anyone.
+    public static let homeReview = "user_verdict IS NULL AND (verdict IS NULL OR verdict IN ('review','junk')) AND \(live)"
     /// "Decide Later": looked at, put off, still in place.
     public static let postponed = "user_verdict='review' AND \(live)"
     /// Kept photos and videos left out of an export because they are private.

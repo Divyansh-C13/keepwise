@@ -17,11 +17,11 @@ private func dateHeadingChecks() {
     check(DateGrain.month.key(-1) == -1)
 }
 
-/// "To Review" and Home count the same files: everything in place you haven't decided on, whatever was suggested.
+/// "To Review" and Home count the same files: those in place that need a decision. Copies and suggested keeps don't.
 private func toReviewChecks() throws {
     try withScratchFolder { root in
         let db = try Database(url: root.appendingPathComponent("review.sqlite"))
-        for (i, v) in [Verdict.review, .junk, .keep, nil].enumerated() {
+        for (i, v) in [Verdict.review, .junk, .keep, .document, .duplicate, nil].enumerated() {
             for decided in [false, true] {
                 var r = MediaRecord(file: URL(fileURLWithPath: "/p/\(i)-\(decided).jpg"), kind: .photo, digest: "\(i)\(decided)", size: 1)
                 r.autoVerdict = v
@@ -29,7 +29,7 @@ private func toReviewChecks() throws {
                 try db.upsert(r, featurePrint: nil)
             }
         }
-        check(try db.query("SELECT COUNT(*) n FROM listing WHERE \(ScoreSQL.homeReview)").first?["n"] as? Int64 == 4)
+        check(try db.query("SELECT COUNT(*) n FROM listing WHERE \(ScoreSQL.homeReview)").first?["n"] as? Int64 == 3)
     }
 }
 
