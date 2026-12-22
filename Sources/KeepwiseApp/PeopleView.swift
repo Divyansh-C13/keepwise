@@ -138,7 +138,7 @@ struct PeopleView: View {
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 if core.isEmpty {
-                    Text("Pick the people at the heart of your library — you, parents, siblings, partner, children. Everyone else is scored by how often they appear with them.")
+                    Text("Pick the people at the heart of your library: you, parents, siblings, partner, children. Everyone else is scored by how often they appear with them.")
                         .font(.system(size: Theme.sz(12.5))).foregroundStyle(.secondary).frame(maxWidth: 360, alignment: .leading)
                 }
                 if store.rechecking {
@@ -542,7 +542,7 @@ struct PersonNameEditor: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text("Other names").font(.system(size: Theme.sz(12), weight: .medium)).foregroundStyle(.secondary)
                                 if p.aliases.isEmpty {
-                                    Text("None yet — add nicknames or other spellings, like Mom.").font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
+                                    Text("None yet. Add nicknames or other spellings, like Mom.").font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
                                 }
                                 ForEach(p.aliases, id: \.self) { a in
                                     HStack {

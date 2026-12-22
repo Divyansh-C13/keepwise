@@ -63,7 +63,7 @@ final class BackgroundWork {
             }
             let started = Date().addingTimeInterval(-elapsed(parts[1]))
             return WorkStatus(id: "ps-\(pid)", pid: pid, kind: cmd, title: title, folder: rest.first, done: 0, total: 0,
-                              failed: 0, tokens: 0, current: "Started by an older version, so no file-by-file progress — it is still working",
+                              failed: 0, tokens: 0, current: "Started by an older version, so it can’t show each file. It is still working.",
                               startedAt: started, updatedAt: Date(), finishedAt: nil, summary: nil, log: [])
         }
     }

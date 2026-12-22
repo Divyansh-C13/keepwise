@@ -101,7 +101,7 @@ extension LibraryActions {
             return "symlink:" + dest.precomposedStringWithCanonicalMapping
         }
         guard !CloudPlaceholder.isDataless(file) else {
-            throw LibraryRecovery.problem("Online-only cloud file — not downloaded.")
+            throw LibraryRecovery.problem("It is only online. Download it first.")
         }
         let values = try file.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey])
         guard values.isSymbolicLink != true else {

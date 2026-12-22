@@ -285,7 +285,7 @@ struct CleanupSummarySheet: View {
                                             .textSelection(.enabled)
                                     }
                                     if summary.failures.count > 15 {
-                                        Text("+ \((summary.failures.count - 15).formatted()) more — see Activity & Recovery for the full log.")
+                                        Text("+ \((summary.failures.count - 15).formatted()) more. Activity & Recovery has the full list.")
                                             .font(.system(size: Theme.sz(11.5)))
                                             .foregroundStyle(.secondary)
                                     }
