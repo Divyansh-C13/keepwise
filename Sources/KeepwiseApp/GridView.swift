@@ -108,6 +108,10 @@ struct GridView: View {
                     let ordered = store.items.filter { store.selection.contains($0.path) && !isUnavailable($0) }.map(\.path)
                     QuickLookCoordinator.shared.updateIfVisible(paths: ordered)
                 }
+                // The details panel, the size slider and the window's width change the columns: stay on your file.
+                .onChange(of: columns) {
+                    if let path = store.anchor, store.selection.contains(path) { proxy.scrollTo(path, anchor: .center) }
+                }
                 .onChange(of: store.anchor, initial: true) {
                     if let path = store.anchor, store.selection.count == 1 { proxy.scrollTo(path) }
                 }
@@ -279,7 +283,8 @@ struct DayHeader: View {
                 }
             }
             Spacer()
-            Text("\(section.items.count)").font(Theme.data).foregroundStyle(.tertiary)
+            Text(section.items.count.formatted()).font(Theme.data).foregroundStyle(.secondary)
+                .accessibilityLabel(section.items.count.fileCountText)
         }
         .padding(.top, 18).padding(.bottom, 8)
         .frame(maxWidth: .infinity)
@@ -322,8 +327,9 @@ struct Tile: View {
                 image = await ThumbnailStore.shared.thumbnail(path: item.path, sha: item.sha, kind: item.kind)
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(item.title ?? item.filename)
-            .accessibilityValue([item.verdict?.displayName ?? "No suggestion yet", offline ? "Offline" : nil, item.missing ? "missing" : nil,
+            .accessibilityLabel([item.title ?? item.filename, item.unit?.unitSingular ?? item.kind.spokenName,
+                                 item.date?.formatted(date: .long, time: .omitted)].compactMap { $0 }.joined(separator: ", "))
+            .accessibilityValue([item.verdict?.displayName ?? "No suggestion", offline ? "Offline" : nil, item.missing ? "missing" : nil,
                                  item.sensitive ? "private" : nil, item.isProtected ? "protected" : nil,
                                  item.moved ? "moved out" : nil, item.bestOfGroup == true ? "best shot" : nil, item.docClass?.docClassTitle].compactMap { $0 }.joined(separator: ", "))
             .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
@@ -451,7 +457,7 @@ struct Tile: View {
         VStack(alignment: .leading, spacing: 1) {
             Text(item.title ?? item.filename).font(Theme.caption(12)).lineLimit(2)
             HStack(spacing: 6) {
-                if let d = item.date { Text(d.formatted(date: .omitted, time: .shortened)) }
+                if let d = item.date { Text(d.formatted(date: .abbreviated, time: .omitted)).lineLimit(1) }
                 if item.sizeBytes > 0 { Text(item.sizeBytes.bytesText) }
             }
             .font(.system(size: Theme.sz(10.5))).opacity(0.8)

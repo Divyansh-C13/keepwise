@@ -42,7 +42,7 @@ struct ReviewView: View {
     @State private var confirmKeepChange = false
 
     private let sheetSize: CGSize = {
-        let f = (NSApp.mainWindow ?? NSApp.keyWindow)?.contentLayoutRect.size ?? CGSize(width: 1200, height: 800)
+        let f = NSApp.libraryWindow?.contentLayoutRect.size ?? CGSize(width: 1200, height: 800)
         return CGSize(width: max(740, f.width - 24), height: max(480, f.height - 8))
     }()
 

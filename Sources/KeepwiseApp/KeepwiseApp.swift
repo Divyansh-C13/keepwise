@@ -22,7 +22,8 @@ struct KeepwiseApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("Keepwise") {
+        // One window: a folder opened from Finder or the Dock joins it instead of opening another.
+        Window("Keepwise", id: "main") {
             ContentView()
                 .environment(store)
                 .environment(jobs)
@@ -126,6 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 extension Notification.Name {
     static let openFolders = Notification.Name("Keepwise.openFolders")
+    static let openAISettings = Notification.Name("Keepwise.openAISettings")
     static let practiceReview = Notification.Name("Keepwise.practiceReview")
     static let shortcutGuide = Notification.Name("Keepwise.shortcutGuide")
     static let scanFolder = Notification.Name("Keepwise.scanFolder")

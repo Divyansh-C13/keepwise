@@ -34,7 +34,102 @@ private struct TextSizePicker: View {
     }
 }
 
-/// One optional introduction, with a practice session that never needs a real library.
+/// The three things worth knowing before starting, in the first-run page and the Welcome Guide.
+private struct WelcomePromises: View {
+    var body: some View {
+        let row = width >= Theme.sz(600)
+            ? AnyLayout(HStackLayout(alignment: .top, spacing: 28)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 18))
+        row { all }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+    @State private var width: CGFloat = 700
+    @ViewBuilder private var all: some View {
+        promise("lock.shield", "Private", "Dates, faces, text and copies are found on this Mac. Cloud AI is off until you add your own key.")
+        promise("hand.raised", "You decide", "Keepwise suggests. Nothing is moved, changed or deleted until you say so.")
+        promise("arrow.uturn.backward", "Easy to undo", "Files you clean up go to a folder you choose, and one click puts them back.")
+    }
+    private func promise(_ icon: String, _ title: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(title, systemImage: icon).font(.system(size: Theme.sz(14), weight: .semibold))
+                .labelStyle(.titleAndIcon).foregroundStyle(.primary)
+            Text(detail).font(.system(size: Theme.sz(12.5))).foregroundStyle(.secondary).lineSpacing(1.5)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct WelcomeTitle: View {
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 92, height: 92).accessibilityHidden(true)
+            Text("Keep the photos that matter").font(Theme.caption(30, weight: .bold))
+            Text("Keepwise finds the copies, blurry shots and forgotten files in any folder, and helps you decide what stays.")
+                .font(.system(size: Theme.sz(15))).foregroundStyle(.secondary).frame(maxWidth: Theme.sz(460))
+        }
+        .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// The whole window before any folder is added.
+struct FirstRunView: View {
+    @Environment(LibraryStore.self) private var store
+    @Environment(JobRunner.self) private var jobs
+    let onChoose: () -> Void
+
+    /// Where most people's photos and files already are.
+    private static let places: [(String, String, FileManager.SearchPathDirectory)] = [
+        ("Pictures", "photo", .picturesDirectory), ("Downloads", "arrow.down.circle", .downloadsDirectory), ("Desktop", "menubar.dock.rectangle", .desktopDirectory)]
+
+    var body: some View {
+        GeometryReader { g in
+            ScrollView {
+                VStack(spacing: 30) {
+                    WelcomeTitle()
+                    VStack(spacing: 14) {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 12) { choices }
+                            VStack(spacing: 10) { choices }
+                        }
+                        .controlSize(.large)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 8) { shortcuts }
+                            VStack(spacing: 8) { shortcuts }
+                        }
+                        .font(.system(size: Theme.sz(12.5)))
+                        Text("You can also drop a folder anywhere on this window.")
+                            .font(.system(size: Theme.sz(12.5))).foregroundStyle(.secondary)
+                    }
+                    WelcomePromises().frame(maxWidth: 860).padding(22)
+                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.hairline))
+                }
+                .padding(28)
+                .frame(maxWidth: .infinity, minHeight: g.size.height)
+            }
+        }
+        .disabled(jobs.running)
+    }
+
+    @ViewBuilder private var choices: some View {
+        Button("Choose a Folder…", action: onChoose).keyboardShortcut(.defaultAction).scaledButton(14, weight: .semibold, prominent: true)
+        Button("Try Sample Photos") { NotificationCenter.default.post(name: .practiceReview, object: nil) }.scaledButton(14)
+    }
+
+    @ViewBuilder private var shortcuts: some View {
+        Text("Start with").foregroundStyle(.secondary)
+        ForEach(Self.places, id: \.0) { name, icon, place in
+            if let url = FileManager.default.urls(for: place, in: .userDomainMask).first {
+                Button { jobs.scanFolders([url], store: store) } label: { Label(name, systemImage: icon) }
+                    .buttonStyle(.link).help("Read your \(name) folder. Nothing in it is moved or changed.")
+            }
+        }
+    }
+}
+
+/// Help ▸ Welcome Guide: the same promises, how it works, and the two choices worth making early.
 struct WelcomeView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("simpleControls") private var simple = false
@@ -44,41 +139,35 @@ struct WelcomeView: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    Label("Welcome to Keepwise", systemImage: "photo.stack")
-                        .font(Theme.caption(25)).foregroundStyle(Theme.indigo)
-                    step("folder.badge.plus", "Choose a folder", "Find copies and faces on this Mac. Cloud AI is optional.")
-                    step("checkmark.circle", "Review at your pace", "Keep a file, decide later or mark it for cleanup. Your choices won’t move files.")
-                    step("arrow.uturn.backward.circle", "Move only what you approve", "Check the preview first. Open Activity & Recovery to put back a moved batch before sending it to Trash.")
+                    Text("How Keepwise works").font(Theme.caption(25, weight: .bold))
+                    step(1, "Add a folder", "Any folder or drive. Keepwise reads it where it is and finds copies, similar photos, faces, text and dates.")
+                    step(2, "Review at your pace", "Keep a file, decide later or mark it for cleanup. These are only labels, so nothing moves yet.")
+                    step(3, "Move only what you approve", "Check the list, then move it to a Cleanup folder. Activity & Recovery puts any batch back.")
                     Divider()
                     TextSizePicker(selection: $scale.index)
-                    Toggle("Simplified controls", isOn: $simple)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Toggle("Simplified controls", isOn: $simple)
+                        Text("Fewer buttons on screen. Everything else stays in the menus.")
+                            .font(.system(size: Theme.sz(12))).foregroundStyle(.secondary).padding(.leading, 20)
+                    }
                 }.padding(28).frame(maxWidth: .infinity, alignment: .leading)
             }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) {
-                    Button("Skip") { finish(nil) }.keyboardShortcut(.cancelAction)
-                    Spacer()
-                    Button("Try Sample Photos") { finish(.practiceReview) }
-                    Button("Choose a Folder…") { finish(.scanFolder) }
-                        .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
-                }
-                FlowLayout(spacing: 10) {
-                    Button("Skip") { finish(nil) }.keyboardShortcut(.cancelAction)
-                    Button("Try Sample Photos") { finish(.practiceReview) }
-                    Button("Choose a Folder…") { finish(.scanFolder) }
-                        .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 12) {
+                Button("Practice Review…") { finish(.practiceReview) }
+                Spacer()
+                Button("Done") { finish(nil) }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
             }
             .controlSize(.large).padding(18).background(.bar)
         }
-        .frame(minWidth: 520, idealWidth: 640, maxWidth: 760,
-               minHeight: 420, idealHeight: min(660, Theme.sz(485)), maxHeight: 740)
+        .onExitCommand { finish(nil) }
+        .frame(minWidth: 520, idealWidth: 620, maxWidth: 760,
+               minHeight: 420, idealHeight: min(660, Theme.sz(510)), maxHeight: 740)
     }
 
-    private func step(_ icon: String, _ title: String, _ detail: String) -> some View {
+    private func step(_ n: Int, _ title: String, _ detail: String) -> some View {
         HStack(alignment: .top, spacing: 14) {
-            Image(systemName: icon).font(.system(size: Theme.sz(19))).foregroundStyle(Theme.indigo).frame(width: Theme.sz(32))
+            Text("\(n)").font(Theme.caption(16, weight: .bold)).foregroundStyle(Theme.indigo)
+                .frame(width: Theme.sz(30), height: Theme.sz(30)).background(Theme.indigo.opacity(0.14), in: Circle())
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.system(size: Theme.sz(15), weight: .semibold))
@@ -88,7 +177,6 @@ struct WelcomeView: View {
     }
 
     private func finish(_ action: Notification.Name?) {
-        UserDefaults.standard.set(true, forKey: "seenWelcome")
         dismiss()
         if let action {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { NotificationCenter.default.post(name: action, object: nil) }
@@ -122,33 +210,25 @@ struct DisplaySettings: View {
         @Bindable var scale = textScale
         Form {
             Section {
+                TextSizePicker(selection: $scale.index)
                 Toggle("Simplified controls", isOn: $simple)
-                Text("Focus on reviewing files. More tools stay available in menus.")
-                    .foregroundStyle(.secondary)
+            } header: { Text("Reading & comfort") } footer: {
+                note("Press ⌘+ and ⌘− at any time to change the text size. Simplified controls shows fewer buttons; everything else stays in the menus.")
             }
-            Section("Privacy") {
+            Section {
                 Toggle("Local Only", isOn: privacy(\.localOnly))
                 Toggle("Look up place names with Apple during scans", isOn: privacy(\.lookupPlaces))
                     .disabled(store.config.localOnly)
-                Text("Local Only blocks cloud AI and place lookups in the app, CLI and MCP server. Place lookup sends photo coordinates to Apple. Turning it off keeps existing place names.")
-                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } header: { Text("Privacy") } footer: {
+                note("Local Only keeps everything on this Mac: no cloud AI and no place names, in the app, the command line and connected assistants. Looking up a place name sends the photo's coordinates to Apple.")
             }
-            Section {
-                TextSizePicker(selection: $scale.index)
-                Text("Makes all writing in Keepwise bigger and easier to read. You can also press ⌘+ and ⌘− at any time, and ⌘0 to return to standard.")
-                    .font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            } header: { Text("Reading & comfort") }
 
             Section {
                 Picker("Daily review goal", selection: $dailyGoal) {
                     Text("Off").tag(0)
                     ForEach([25, 50, 100], id: \.self) { Text("\($0) files a day").tag($0) }
                 }
-                Text("Breaks big libraries into comfortable daily sessions in Review.")
-                    .font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            } header: { Text("Pacing") }
+            } header: { Text("Pace") } footer: { note("Splits a big library into short daily sessions.") }
 
             Section {
                 FlowLayout(spacing: 10) {
@@ -156,22 +236,22 @@ struct DisplaySettings: View {
                     Button("Practice Review") { NotificationCenter.default.post(name: .practiceReview, object: nil) }
                     Button("Keyboard Shortcuts") { NotificationCenter.default.post(name: .shortcutGuide, object: nil) }
                 }
-                Text("A short tour of how Keepwise works: add a folder, see suggestions, and go one folder at a time.")
-                    .font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             } header: { Text("Help") }
         }
         .formStyle(.grouped)
     }
+
+    private func note(_ text: String) -> some View {
+        Text(text).font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
 }
 
-/// Opens the welcome guide on first launch and from Help ▸ Welcome Guide.
+/// Opens the welcome guide from Help ▸ Welcome Guide. (A first launch starts on FirstRunView instead.)
 private struct WelcomeHost: ViewModifier {
     @State private var showing = false
     func body(content: Content) -> some View {
         content
             .sheet(isPresented: $showing) { WelcomeView().textSizeRoot() }
-            .onAppear { if !UserDefaults.standard.bool(forKey: "seenWelcome") { showing = true } }
             .onReceive(NotificationCenter.default.publisher(for: .showWelcome)) { _ in showing = true }
     }
 }

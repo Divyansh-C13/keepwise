@@ -74,6 +74,8 @@ public final class FaceEmbedder: @unchecked Sendable {
                   sizeMB: 7),
     ]
 
+    public static var anyInstalled: Bool { catalog.contains { isInstalled($0.id) } }
+
     public static func isInstalled(_ id: String) -> Bool {
         let found = locateModel(id)
         return found.compiled != nil || found.package != nil

@@ -16,8 +16,8 @@ struct DriveBanner: View {
                 let driveLabel = Label(URL(fileURLWithPath: path).lastPathComponent, systemImage: "externaldrive")
                     .lineLimit(1).help(path)
                 let statusText = Text(isOffline
-                                      ? (browsing ? "Offline. Showing saved previews only." : "Drive offline.")
-                                      : "Connected. Check missing files at their saved paths.")
+                                      ? (browsing ? "Not connected. Showing saved previews." : "Not connected, so its files are hidden for now.")
+                                      : "Connected again. Some of its files were missing last time.")
                     .fixedSize(horizontal: false, vertical: true)
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 10) {
@@ -29,7 +29,7 @@ struct DriveBanner: View {
                             Button("Check Again") { Task { await refresh() } }
                         } else {
                             Spacer(minLength: 8)
-                            Button("Reconnect") { reconnect(path) }.disabled(jobs.running)
+                            Button("Look for Them") { reconnect(path) }.disabled(jobs.running)
                             Button("Dismiss") { dismissReturned(path) }
                         }
                     }
@@ -43,7 +43,7 @@ struct DriveBanner: View {
                                 Button(browsing ? "Hide Previews" : "Browse Previews") { togglePreview(path, browsing: browsing) }
                                 Button("Check Again") { Task { await refresh() } }
                             } else {
-                                Button("Reconnect") { reconnect(path) }.disabled(jobs.running)
+                                Button("Look for Them") { reconnect(path) }.disabled(jobs.running)
                                 Button("Dismiss") { dismissReturned(path) }
                             }
                         }
@@ -95,10 +95,10 @@ struct DriveBanner: View {
                 returned.remove(root)
                 UserDefaults.standard.set(Array(offline.union(returned)), forKey: "offline." + store.db.url.path)
             }
-            let message = "\(result.restored) matched again, \(result.unresolved) still missing or changed. Use Add Folder to rescan changed files."
+            let message = "\(result.restored) matched again, \(result.unresolved) still missing or changed. Add the folder again to read changed files."
             let outcome: JobOutcome = result.unresolved > 0 ? .attention : .complete
             let warnings = result.unresolved > 0
-                ? ["\(result.unresolved.fileCountText) on \(label) are still missing or changed. Use Add Folder to rescan changed files."]
+                ? ["\(result.unresolved.fileCountText) on \(label) are still missing or changed. Add the folder again to read changed files."]
                 : []
             return (message, outcome, warnings)
         }

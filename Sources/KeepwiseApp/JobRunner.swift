@@ -30,6 +30,8 @@ final class JobRunner {
     func retryScan(store: LibraryStore) { scanFolders(retryFolders, store: store, keepJournal: retryJournal) }
     func cancelNetworkJob() { if networkJob { cancel() } }
     var running = false
+    /// Reading the very first folder: Home shows the scan itself until it is done.
+    private(set) var firstScan = false
     var cancelling = false
     var title = ""
     var done = 0
@@ -80,7 +82,9 @@ final class JobRunner {
         self.store = store
         guard !running, !folders.isEmpty else { return }
         let label = folders.count == 1 ? folders[0].lastPathComponent : "\(folders.count) folders"
+        let first = store.folderStats.isEmpty && store.totalCount == 0
         start("Scanning \(label)")
+        firstScan = first
         let locate = store.config.lookupPlaces
         retryFolders = folders
         retryJournal = keepJournal
@@ -126,7 +130,8 @@ final class JobRunner {
                 }
                 let msg = stopped
                     ? "Stopped scanning \(label) after \(totalNew.fileCountText)."
-                    : "Scanned \(label): \(totalNew) new, \(totalSkipped) unchanged" + (totalFailed > 0 ? ", \(totalFailed) unreadable." : ".")
+                    : (totalSkipped == 0 && totalNew > 0 ? "Added \(totalNew.fileCountText) from \(label)" : "Scanned \(label): \(totalNew.formatted()) new, \(totalSkipped.formatted()) unchanged")
+                        + (totalFailed > 0 ? ", \(totalFailed.formatted()) couldn't be read." : ".")
                 // Plain words: the drive was recognised, nothing was lost, nothing was paid for twice.
                 let notes = renamed.map { r in
                     "Recognised the drive “\((r.from as NSString).lastPathComponent)” as “\((r.to as NSString).lastPathComponent)”: your choices and AI results were kept."
@@ -183,17 +188,19 @@ final class JobRunner {
                 }.value
                 try Task.checkCancellation()
                 guard hasKey else {
-                    let msg = config.aiProvider == .claude
-                        ? "No Claude API key saved yet. Open Keepwise → Settings → AI Assistant to paste your key."
-                        : "No Gemini API key saved yet. Open Keepwise → Settings → AI Assistant to add a free Google AI Studio key."
-                    finish(msg, store, .attention)
-                    store.lastError = msg
+                    running = false; networkJob = false; title = ""; detail = ""; startedAt = nil
+                    let ask = NSAlert()
+                    ask.messageText = "Set up cloud AI?"
+                    ask.informativeText = "Keepwise already finds copies, similar photos, blurry shots and old files on this Mac. Cloud AI can also describe photos, so you can search for what is in them, and give better suggestions.\n\nIt needs your own key: Google Gemini has a free one, Claude charges a little per photo. Nothing is sent until you confirm."
+                    ask.addButton(withTitle: "Open Settings…")
+                    ask.addButton(withTitle: "Not Now")
+                    if ask.runModal() == .alertFirstButtonReturn { NotificationCenter.default.post(name: .openAISettings, object: nil) }
                     return
                 }
                 let (eligible, excluded) = try await store.reader.aiSelection(query: query, folder: folder, selected: paths, whole: whole, hidden: hidden)
                 try Task.checkCancellation()
                 guard hidden == store.hiddenFolders, folder == store.scopeFolder, query == store.currentQuery, !store.config.localOnly else { throw CancellationError() }
-                guard !eligible.isEmpty else { finish("No eligible files in \(scope).", store); return }
+                guard !eligible.isEmpty else { finish("Nothing to check in \(scope): every file there is already checked, private or a copy.", store); return }
                 let alert = NSAlert()
                 alert.messageText = "Send \(eligible.count.fileCountText) to \(provider)?"
                 let costLine = config.aiProvider == .claude
@@ -212,7 +219,7 @@ final class JobRunner {
     }
 
     private func send(store: LibraryStore, paths: [String], force: Bool, describe: Bool, config: AppConfig, provider: String) {
-        start("Analysing \(paths.count.fileCountText) with \(provider)")
+        start("Checking \(paths.count.fileCountText) with \(provider)")
         let throttle = ProgressThrottle()
         networkJob = true
         let runner = self
@@ -232,8 +239,8 @@ final class JobRunner {
                         if let e = lastErr, runner.log.last?.hasSuffix(e) != true { runner.note("⚠︎ \(e)") }
                     }
                 }
-                var msg = p.total == 0 ? "Everything is already analysed."
-                    : "Analysed \(p.done) of \(p.total) using \(p.tokens.formatted()) tokens."
+                var msg = p.total == 0 ? "Every file is already checked."
+                    : "Checked \(p.done.formatted()) of \(p.total.fileCountText) with AI."
                 if p.failed > 0 { msg += " \(p.failed) failed; see Activity & Recovery." }
                 if let s = p.stoppedReason { msg += " Stopped: \(s)." }
                 let finalMsg = msg
@@ -331,6 +338,7 @@ final class JobRunner {
     }
 
     private func start(_ t: String) {
+        firstScan = false
         running = true; cancelling = false; title = t; done = 0; total = 0; detail = ""; tokens = 0
         outcome = .complete; retryFolders = []; scanWarnings = []; networkJob = false
         startedAt = Date()
@@ -339,7 +347,7 @@ final class JobRunner {
 
     private func finish(_ msg: String, _ store: LibraryStore?, _ status: Outcome = .complete) {
         outcome = status
-        networkJob = false
+        networkJob = false; firstScan = false
         running = false; cancelling = false; title = msg; detail = ""; startedAt = nil
         note(msg)
         (store ?? self.store)?.jobFinished()

@@ -7,6 +7,7 @@ struct ContentView: View {
     @Environment(LibraryStore.self) private var store
     @Environment(JobRunner.self) private var jobs
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     @Environment(\.undoManager) private var undoManager
     @AppStorage("thumbSize") private var thumbSize: Double = 150
     struct ReviewSession: Identifiable {
@@ -76,16 +77,28 @@ struct ContentView: View {
     /// The details panel on the right. Hide it with its ✕, the toolbar button or ⌥⌘I.
     @AppStorage("showInspector") private var showInspector = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Not on the People page (it has its own detail card), and on the Overview only once you click a photo there.
+    /// Only with something selected, so an empty panel never takes room from the photos. Not on the People page
+    /// (it has its own detail card).
     private var panelVisible: Bool {
-        guard showInspector else { return false }
-        switch store.filter {
-        case .peopleMap: return false
-        case .nearDuplicates where groupSimilar: return !store.selection.isEmpty
-        case .overview: return !store.selection.isEmpty
-        default: return true
+        showInspector && panelReady && !store.selection.isEmpty && store.filter != .peopleMap
+    }
+    /// The panel narrows the grid, so it waits until a double-click would be over: the second click must land on the same photo.
+    @State private var panelReady = false
+
+    private func toggleDetails() {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+            if panelVisible { showInspector = false; return }
+            showInspector = true
+            // Nothing selected yet: show the first file rather than nothing.
+            if store.selection.isEmpty, store.filter != .overview, let first = store.items.first?.path {
+                store.selection = [first]; store.anchor = first
+            }
         }
     }
+    private var canShowDetails: Bool {
+        store.filter != .peopleMap && (!store.selection.isEmpty || (store.filter != .overview && !store.items.isEmpty))
+    }
+    private var firstScanShowing: Bool { jobs.running && jobs.firstScan && (store.filter == .overview || store.totalCount == 0) }
 
     private var libraryLayout: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
@@ -100,11 +113,13 @@ struct ContentView: View {
             GeometryReader { geo in
             HStack(spacing: 0) {
             VStack(spacing: 0) {
-                if jobs.running || !jobs.title.isEmpty { JobBanner() }
+                if (jobs.running || !jobs.title.isEmpty) && !firstScanShowing { JobBanner() }
                 BackgroundWorkBanner()
                 DriveBanner()
                 FolderScopeBanner(onReviewTogether: { review(together: true) })
-                if store.totalCount == 0 && !store.loading && store.facetsVersion > 0 {
+                if firstScanShowing {
+                    ScanningView()
+                } else if store.totalCount == 0 && !store.loading && store.facetsVersion > 0 {
                     EmptyLibraryView(onScan: chooseFolder)
                 } else if store.filter == .overview {
                     OverviewView(preparing: preparingReview, startReview: { review(batch: 10) })
@@ -163,8 +178,9 @@ struct ContentView: View {
             if !showInspector { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showInspector = true } }
         }
         .onReceive(NotificationCenter.default.publisher(for: .toggleInspector)) { _ in
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showInspector.toggle() }
+            if canShowDetails { toggleDetails() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .openAISettings)) { _ in SettingsTab.ai.choose(); openSettings() }
         .searchable(text: $store.search, placement: .toolbar, prompt: "Search: beach, receipt, birthday, family…")
         .onChange(of: store.search) {
             if !store.search.isEmpty && (store.filter == .overview || store.filter == .peopleMap) { store.filter = .all }
@@ -175,7 +191,16 @@ struct ContentView: View {
         .onChange(of: undoManager) { store.undoManager = undoManager }
         .onChange(of: store.currentQuery) { store.reviewPath = nil; store.saveWorkspace() }
         .onChange(of: store.scopeFolder) { store.reviewPath = nil; store.saveWorkspace() }
-        .onChange(of: store.selection) { store.saveWorkspace() }
+        .onChange(of: store.selection) { old, new in
+            store.saveWorkspace()
+            if new.isEmpty { panelReady = false }
+            else if !panelReady {
+                Task {
+                    try? await Task.sleep(for: .seconds(old.isEmpty ? min(0.4, NSEvent.doubleClickInterval) : 0))
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { panelReady = !store.selection.isEmpty }
+                }
+            }
+        }
     }
 
     var body: some View {
@@ -272,7 +297,7 @@ struct ContentView: View {
                 .help("Add a folder of photos or files. Keepwise reads it on this Mac; nothing is moved.")
                 .disabled(jobs.running)
         }
-        ToolbarItemGroup(placement: .primaryAction) {
+        if !store.isNew { ToolbarItemGroup(placement: .primaryAction) {
             if !simple && !store.config.localOnly {
             Menu {
                 Button("Check unchecked files in this view…") { jobs.analyze(store: store) }
@@ -291,10 +316,6 @@ struct ContentView: View {
             .disabled(jobs.running)
 
             }
-            if jobs.running {
-                Button { jobs.cancel() } label: { Label("Stop", systemImage: "stop.circle") }.labelStyle(.titleAndIcon)
-            }
-
             Button { review(batch: store.filter == .overview ? 10 : nil) } label: { Label(store.reviewPath == nil ? "Start Review" : "Continue Review", systemImage: "rectangle.stack.badge.person.crop") }
                 .labelStyle(.titleAndIcon)
                 .help("Look at the photos in this list one at a time, large, and decide each with a click or a key")
@@ -336,19 +357,16 @@ struct ContentView: View {
                 Button("Refresh suggestions and people") { store.recheck(matchFaces: true) }
                     .help("Re-run protection, blur, duplicate and face rules on this Mac. No cloud calls.")
             } label: { Label("More", systemImage: "ellipsis.circle") }
-            .labelStyle(.titleAndIcon)
+            .help("Review, save, export and move the current list")
 
-            Button { openWindow(id: "activity") } label: { Label("Activity", systemImage: "gauge.with.dots.needle.33percent") }
-                .labelStyle(.titleAndIcon)
-                .help("What Keepwise is doing, files moved to Cleanup (and Put Back), and AI usage")
-        }
-        ToolbarItem(placement: .primaryAction) {
-            Button { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showInspector.toggle() } } label: {
-                Label("Details", systemImage: "sidebar.right")
-            }
-            .labelStyle(.titleAndIcon)
-            .help(showInspector ? "Hide the details panel (⌥⌘I)" : "Show the details panel (⌥⌘I)")
-        }
+            Button { openWindow(id: "activity") } label: { Label("Activity & Recovery", systemImage: "clock.arrow.circlepath") }
+                .help("What Keepwise is doing, and files moved to Cleanup that you can put back")
+        } }
+        if !store.isNew { ToolbarItem(placement: .primaryAction) {
+            Button(action: toggleDetails) { Label("Details", systemImage: "sidebar.right") }
+            .disabled(!canShowDetails)
+            .help(panelVisible ? "Hide the details panel (⌥⌘I)" : "Show the details panel (⌥⌘I)")
+        } }
     }
 
     private func addWaitingFolders() {
@@ -714,7 +732,8 @@ struct LibraryHeader: View {
                     .onChange(of: groupSimilar) { store.selection = [] }
             }
             FilterBar()
-            if !simple && Theme.scale <= 1.5 { SortingBar(height: 6) }
+            // The whole library's split, so only over the whole library.
+            if !simple && Theme.scale <= 1.5 && store.filter == .all && store.search.isEmpty { SortingBar(height: 6) }
         }
         .padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 6)
     }
@@ -757,12 +776,21 @@ struct LibraryHeader: View {
     @ViewBuilder private var controls: some View {
         sortMenu
         HStack(spacing: 6) {
-            Image(systemName: "square.grid.4x3.fill").font(.system(size: Theme.sz(10))).foregroundStyle(.secondary)
+            Image(systemName: "square.grid.4x3.fill").font(.system(size: Theme.sz(10))).foregroundStyle(.secondary).accessibilityHidden(true)
             Slider(value: $thumbSize, in: 90...300).frame(width: 80).controlSize(.small)
                 .accessibilityLabel("Thumbnail size")
-            Image(systemName: "square.grid.2x2.fill").font(.system(size: Theme.sz(13))).foregroundStyle(.secondary)
+            Image(systemName: "square.grid.2x2.fill").font(.system(size: Theme.sz(13))).foregroundStyle(.secondary).accessibilityHidden(true)
         }
         .help("Thumbnail size")
+        if store.filter.offersCleanup && !store.items.isEmpty {
+            let some = store.selection.count > 1
+            Button(some ? "Move \(store.selection.count.formatted()) Selected…" : "Move to Cleanup…") {
+                store.moveRequest = MoveRequest(source: some ? .paths(Array(store.selection)) : .query(store.currentQuery))
+            }
+            .scaledButton(12.5, prominent: store.filter == .verdict(.junk))
+            .disabled(store.jobs?.running == true)
+            .help("Shows what would move and asks first. Protected files are skipped, nothing is deleted, and you can put them back.")
+        }
     }
 
     private var sortMenu: some View {
@@ -784,8 +812,7 @@ struct LibraryHeader: View {
 
     private var countLine: String {
         let n = store.items.count
-        var s = store.isTruncated ? "\(n.formatted()) of \(store.matchingTotal.formatted()) items"
-            : "\(n.formatted()) \(n == 1 ? "item" : "items")"
+        var s = store.isTruncated ? "\(n.formatted()) of \(store.matchingTotal.fileCountText)" : n.fileCountText
         if store.search.isEmpty, store.refinements == SearchFilters(), let b = store.sizes[store.filter], b > 0 { s += " · \(b.bytesText)" }
         if store.selection.count > 1 { s += ", \(store.selection.count.formatted()) selected" }
         return s
@@ -920,7 +947,7 @@ struct JobBanner: View {
 
     @ViewBuilder private var warningsButton: some View {
         if !jobs.scanWarnings.isEmpty {
-            Button("\(jobs.scanWarnings.count) warnings") { showingWarnings = true }
+            Button(jobs.scanWarnings.count == 1 ? "1 warning" : "\(jobs.scanWarnings.count.formatted()) warnings") { showingWarnings = true }
                 .popover(isPresented: $showingWarnings) {
                     ScrollView {
                         Text(jobs.scanWarnings.joined(separator: "\n\n"))
@@ -991,14 +1018,7 @@ struct EmptyLibraryView: View {
                 }.buttonStyle(.borderedProminent)
                 Button("Add Another Folder…", action: onScan)
             } else if store.totalCount == 0 {
-                Image(systemName: "photo.stack").font(.system(size: Theme.sz(52), weight: .light)).foregroundStyle(Theme.indigo)
-                Text("Add your first folder").font(Theme.caption(24, weight: .bold))
-                Text("Find copies, dates and faces on this Mac.\nReview suggestions before moving anything.")
-                    .multilineTextAlignment(.center).foregroundStyle(.secondary).frame(maxWidth: 420)
-                Button("Add a Folder…", action: onScan).scaledButton(14, weight: .semibold, prominent: true).controlSize(.large).padding(.top, 6)
-                Button("Try with sample photos") { NotificationCenter.default.post(name: .practiceReview, object: nil) }.buttonStyle(.link)
-                Text("Or drag any folder right onto this window.")
-                    .font(.system(size: Theme.sz(12))).foregroundStyle(.tertiary)
+                FirstRunView(onChoose: onScan)
             } else if store.refinements != SearchFilters() {
                 Text("No matches for these filters").font(Theme.caption(20))
                 Button("Clear filters") { store.refinements = SearchFilters() }
@@ -1021,7 +1041,7 @@ struct EmptyLibraryView: View {
                 Text("No files are in “\(store.filter.title)” right now.").foregroundStyle(.secondary)
             }
         }
-        .padding(24)
+        .padding(store.isNew ? 0 : 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

@@ -173,7 +173,7 @@ struct PracticeReview: View {
                 .padding(20)
             }
         }
-        .frame(minWidth: 540, idealWidth: 620, minHeight: 430, idealHeight: 560)
+        .frame(minWidth: 540, idealWidth: 620, minHeight: 430, idealHeight: 500)
     }
 }
 

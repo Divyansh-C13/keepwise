@@ -21,6 +21,9 @@ public struct ClaudeKey: Codable, Sendable, Identifiable, Hashable {
 }
 
 public extension AppConfig {
+    /// Whether cloud AI may be used and a key was ever added. (Older settings files don't list the one Claude key.)
+    var cloudAISetUp: Bool { !localOnly && (!accounts.isEmpty || claudeKeysSetting?.isEmpty == false || aiProvider == .claude) }
+
     /// Your Claude keys, in the order they are used.
     var claudeKeys: [ClaudeKey] {
         get { claudeKeysSetting ?? [ClaudeKey(id: ClaudeKey.firstID, label: "My Claude key")] }

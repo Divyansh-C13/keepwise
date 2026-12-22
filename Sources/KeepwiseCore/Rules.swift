@@ -19,7 +19,7 @@ public enum IssueKind: String, Codable, Sendable, CaseIterable {
         case .meme: "Meme or greeting"
         case .accidental: "Accidental shot"
         case .duplicate: "Exact copy"
-        case .similar: "Weaker similar shot"
+        case .similar: "Not the best shot"
         case .largeVideo: "Large video"
         case .strangers: "Only people you don't know"
         case .empty: "Empty file"

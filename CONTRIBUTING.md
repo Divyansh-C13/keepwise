@@ -25,7 +25,7 @@ Always test against a disposable library, never your own:
 
 ```bash
 KEEPWISE_DB=/tmp/keepwise-dev.sqlite swift run keepwise scan ~/Pictures/SomeTestFolder
-KEEPWISE_DB=/tmp/keepwise-dev.sqlite open ~/Applications/Keepwise.app
+KEEPWISE_DB=/tmp/keepwise-dev.sqlite KEEPWISE_KEYCHAIN=KeepwiseDev open ~/Applications/Keepwise.app
 ```
 
 ## Making a change

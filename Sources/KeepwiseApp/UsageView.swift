@@ -75,7 +75,8 @@ struct UsageView: View {
         VStack(alignment: .leading, spacing: 3) {
             Text("AI Usage").font(Theme.caption(26, weight: .bold))
             Text(store.config.localOnly ? "Local Only is on: nothing is being sent to cloud AI."
-                 : "Using \(store.config.aiProvider == .claude ? store.config.claudeModel.friendlyModel : "Gemini, on its free daily allowance"). Change this in Settings.")
+                 : store.config.aiProvider == .claude ? "Using \(store.config.claudeModel.friendlyModel)."
+                 : store.config.accounts.contains(where: \.enabled) ? "Using Gemini, on its free daily allowance." : "Cloud AI is optional and not set up.")
                 .font(.system(size: Theme.sz(12.5))).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -93,7 +94,7 @@ struct UsageView: View {
             Text("No AI use yet").font(Theme.caption(20, weight: .bold))
             Text("Keepwise works without it. If you turn on cloud AI, every check it makes and what it cost will show up here.")
                 .multilineTextAlignment(.center).foregroundStyle(.secondary).frame(maxWidth: 420).fixedSize(horizontal: false, vertical: true)
-            Button("Set Up AI…") { openSettings() }.scaledButton()
+            Button("Set Up AI…") { SettingsTab.ai.choose(); openSettings() }.scaledButton()
         }
         .frame(maxWidth: .infinity, minHeight: 380)
     }
@@ -115,7 +116,7 @@ struct UsageView: View {
             Text(value).font(.system(size: Theme.sz(24), weight: .semibold)).lineLimit(1).minimumScaleFactor(0.6)
             Text(note).font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
-        .frame(maxWidth: .infinity, minHeight: Theme.sz(74), alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: Theme.sz(84), alignment: .topLeading)
         .card()
         .accessibilityElement(children: .combine)
     }
@@ -139,7 +140,7 @@ struct UsageView: View {
             ForEach(own) { k in
                 Meter(label: k.label, used: day.rows.first { $0.id == k.id }?.total.usd ?? 0, limit: k.dailyLimit ?? 0)
             }
-            Button("Change Limits…") { openSettings() }.buttonStyle(.link).font(.system(size: Theme.sz(12)))
+            Button("Change Limits…") { SettingsTab.ai.choose(); openSettings() }.buttonStyle(.link).font(.system(size: Theme.sz(12)))
         }
         .card()
     }
@@ -155,15 +156,32 @@ struct UsageView: View {
 
     /// Colours belong to a model or key for good, whatever the period shows: models by their place in the catalogue,
     /// keys by when they were first used.
+    private var seriesOrder: [String] {
+        split == .model ? ClaudeModels.catalog.map(\.id) : lines.reduce(into: []) { if let k = $1.key, !$0.contains(k) { $0.append(k) } }
+    }
     private func color(_ series: String) -> Color {
-        let order: [String] = split == .model ? ClaudeModels.catalog.map(\.id)
-            : lines.reduce(into: []) { if let k = $1.key, !$0.contains(k) { $0.append(k) } }
-        guard let i = order.firstIndex(of: series), i < Theme.series.count else { return Theme.seriesOther }
+        guard let i = seriesOrder.firstIndex(of: series), i < Theme.series.count else { return Theme.seriesOther }
         return Theme.series[i]
     }
 
+    /// Bars with their place in the stack, lowest first, in the legend's order and with a thin gap between colours.
+    private struct Piece: Identifiable { let bar: UsageReport.Bar; let from: Double, to: Double; var id: String { bar.id } }
+    private func stack(_ r: UsageReport) -> [Piece] {
+        let order = seriesOrder, place = { (s: String) in order.firstIndex(of: s) ?? order.count }
+        let days = Dictionary(grouping: r.bars, by: \.start).mapValues { $0.sorted { place($0.series) < place($1.series) } }
+        let gap = (days.values.map { $0.reduce(0) { $0 + $1.usd } }.max() ?? 0) * 2 / 170
+        return days.keys.sorted().flatMap { d -> [Piece] in
+            var y = 0.0
+            return days[d]!.map { b in
+                defer { y += b.usd }
+                return Piece(bar: b, from: y == 0 ? 0 : min(y + gap, y + b.usd * 0.8), to: y + b.usd)
+            }
+        }
+    }
+
     private func chartCard(_ r: UsageReport) -> some View {
-        let series = r.rows.filter { row in r.bars.contains { $0.series == row.id } }.map(\.id)
+        let order = seriesOrder
+        let series = Set(r.bars.map(\.series)).sorted { (order.firstIndex(of: $0) ?? 99, $0) < (order.firstIndex(of: $1) ?? 99, $1) }
         return VStack(alignment: .leading, spacing: 12) {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline) { chartTitle(r); Spacer(); splitPicker }
@@ -203,8 +221,10 @@ struct UsageView: View {
         let top = Dictionary(grouping: r.bars, by: \.start).mapValues { $0.reduce(0) { $0 + $1.usd } }
         let end = Self.local(UsageReport.day(r.last, plus: 1))
         return Chart {
-            ForEach(r.bars) { b in
-                BarMark(x: .value("Day", Self.local(b.start), unit: unit), y: .value("Cost", b.usd), width: .automatic)
+            ForEach(stack(r)) { p in
+                let b = p.bar
+                BarMark(x: .value("Day", Self.local(b.start), unit: unit), yStart: .value("Cost", p.from), yEnd: .value("Cost", p.to),
+                        width: r.step == .day && period == .week ? .fixed(24) : .automatic)
                     .foregroundStyle(color(b.series))
                     .opacity(picked == nil || picked == b.start ? 1 : 0.45)
                     .cornerRadius(2)
@@ -223,12 +243,12 @@ struct UsageView: View {
         .chartYAxis {
             AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { v in
                 AxisGridLine().foregroundStyle(Theme.hairline)
-                AxisValueLabel { if let d = v.as(Double.self) { Text(Self.axis(d)).font(.system(size: Theme.sz(11))).monospacedDigit() } }
+                AxisValueLabel { if let d = v.as(Double.self) { Text(Self.axis(d, top: top.values.max() ?? 0)).font(.system(size: Theme.sz(11))).monospacedDigit() } }
             }
         }
         .chartXAxis {
             AxisMarks(values: .automatic(desiredCount: 7)) { _ in
-                AxisValueLabel(format: r.step == .month ? .dateTime.month(.abbreviated).year(.twoDigits) : .dateTime.day().month(.abbreviated))
+                AxisValueLabel(format: r.step == .month ? .dateTime.month(.abbreviated).year(.twoDigits) : .dateTime.day().month(.abbreviated), centered: period == .week)
                     .font(.system(size: Theme.sz(11)))
             }
         }
@@ -349,7 +369,7 @@ struct UsageView: View {
             if allowances.isEmpty {
                 HStack {
                     Text("No Gemini account is switched on.").foregroundStyle(.secondary)
-                    Button("Add One…") { openSettings() }.buttonStyle(.link)
+                    Button("Add One…") { SettingsTab.ai.choose(); openSettings() }.buttonStyle(.link)
                 }
             }
             ForEach(allowances) { a in
@@ -422,8 +442,9 @@ struct UsageView: View {
         case .month: d.formatted(.dateTime.month(.wide).year())
         }
     }
-    static func axis(_ d: Double) -> String {
-        d == 0 ? "$0" : d >= 1 && d == d.rounded() ? "$\(Int(d).formatted())" : "$" + d.formatted(.number.precision(.fractionLength(2...4)))
+    /// One style for the whole axis: whole dollars when it is tall enough, else as many decimals as the steps need.
+    static func axis(_ d: Double, top: Double) -> String {
+        d == 0 ? "$0" : "$" + d.formatted(.number.precision(.fractionLength(top >= 4 ? 0 : top >= 0.04 ? 2 : 4)))
     }
 }
 

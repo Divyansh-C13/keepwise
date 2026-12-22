@@ -7,7 +7,7 @@ extension MediaRecord {
             return "AI-assisted suggestion"
         }
         if autoVerdict != nil { return "Suggested on this Mac" }
-        return effectiveVerdict == nil ? "No suggestion yet" : "Keepwise suggestion"
+        return effectiveVerdict == nil ? "No suggestion" : "Keepwise suggestion"
     }
 
     package var availableForReview: Bool { missing != true && movedTo == nil }

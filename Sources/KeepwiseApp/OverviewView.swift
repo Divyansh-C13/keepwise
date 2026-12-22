@@ -25,13 +25,13 @@ struct OverviewView: View {
             VStack(alignment: .leading, spacing: 30) {
                 statement
                 if !cards.isEmpty { CleanupDeck(cards: cards, wide: wide) }
-                if !simple && !data.best.isEmpty { bestMoments }
+                if !simple && data.best.count >= 5 { bestMoments }
                 if !simple && !noticed.isEmpty { NoticedCard(suggestions: noticed) }
-                DisclosureGroup(isExpanded: $statistics) {
+                if store.facetsVersion > 0 { DisclosureGroup(isExpanded: $statistics) {
                     VStack(alignment: .leading, spacing: 18) {
                         SortingBar(height: 10)
                         if goal == 0 { GoalRow() }
-                        if simple && !data.best.isEmpty { bestMoments }
+                        if simple && data.best.count >= 5 { bestMoments }
                         let row = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 18)) : AnyLayout(VStackLayout(spacing: 18))
                         row {
                             panel("Over the years") { yearsChart }
@@ -49,7 +49,7 @@ struct OverviewView: View {
                 } label: {
                     Text("Library details").font(Theme.caption(16, weight: .semibold))
                 }
-                .task(id: OverviewKey(ready: statistics, facetsVersion: store.facetsVersion, scopeFolder: store.scopeFolder)) { await loadCameras() }
+                .task(id: OverviewKey(ready: statistics, facetsVersion: store.facetsVersion, scopeFolder: store.scopeFolder)) { await loadCameras() } }
             }
             .padding(28)
             .frame(maxWidth: 1180, alignment: .leading)
@@ -82,31 +82,49 @@ struct OverviewView: View {
     private var statement: some View {
         let copies = store.counts[.verdict(.duplicate), default: 0]
         let remaining = store.facets.toReview
+        let clear = (files: store.counts[.safeToClear, default: 0], bytes: store.facets.bytes[.safeToClear, default: 0])
+        let similar = store.counts[.nearDuplicates, default: 0]
+        let found = (copies > 0 ? [copies == 1 ? "1 exact copy" : "\(copies.formatted()) exact copies"] : [])
+            + (similar > 0 ? ["\(similar.formatted()) similar \(similar == 1 ? "shot" : "shots")"] : [])
+        let ready = store.facetsVersion > 0
+        let title = !ready ? (store.preparingLibrary ? "Getting your library ready" : "Opening your library")
+            : remaining == 0 ? "You're all caught up"
+            : clear.bytes >= 10_000_000 ? "\(clear.bytes.bytesText) you could free up"
+            : "\(remaining.fileCountText) to review"
+        let detail = !ready ? (store.preparingLibrary ? "This happens once after an update and can take a minute on a slow disk." : "")
+            : remaining == 0 ? "You have decided on every file in this library. Add another folder to go on."
+            : clear.files > 0 ? "\(clear.files.fileCountText) of \(store.totalCount.formatted()) \(clear.files == 1 ? "looks" : "look") ready for cleanup. You decide on each one, and nothing moves until you say so."
+            : (found.isEmpty ? "" : "Keepwise found \(found.formatted(.list(type: .and))). ") + "Reviewing only labels files. Nothing moves until you say so."
         return VStack(alignment: .leading, spacing: 14) {
             ViewThatFits(in: .horizontal) {
                 HStack {
-                    Text(store.totalCount.fileCountText).font(Theme.caption(32, weight: .bold))
+                    Text(title).font(Theme.caption(32, weight: .bold)).contentTransition(.opacity)
                     Spacer(minLength: 8)
                     if store.config.localOnly {
                         Label("Local Only", systemImage: "lock.shield").font(Theme.label).foregroundStyle(Theme.leaf)
                     }
                 }
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(store.totalCount.fileCountText).font(Theme.caption(32, weight: .bold))
+                    Text(title).font(Theme.caption(32, weight: .bold))
                     if store.config.localOnly {
                         Label("Local Only", systemImage: "lock.shield").font(Theme.label).foregroundStyle(Theme.leaf)
                     }
                 }
             }
-            Text(remaining == 0 ? "All available files have a choice." :
-                 "\(remaining.fileCountText) awaiting your choice. Reviewing won’t move anything.")
-                .font(.system(size: Theme.sz(15))).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 18) { actions(remaining, copies) }
-                VStack(alignment: .leading, spacing: 12) { actions(remaining, copies) }
+            if !detail.isEmpty {
+                Text(detail)
+                    .font(.system(size: Theme.sz(15))).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            if goal > 0 { GoalRow() }
+            if ready {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 18) { actions(remaining, copies) }
+                    VStack(alignment: .leading, spacing: 12) { actions(remaining, copies) }
+                }
+                if goal > 0 { GoalRow() }
+            } else {
+                ProgressView().progressViewStyle(.linear).tint(Theme.indigo).frame(maxWidth: 320)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -131,26 +149,32 @@ struct OverviewView: View {
 
     // MARK: best moments mosaic
 
+    private var bestTitle: String { data.bestAreKept ? "Best moments" : "From your library" }
+    private var bestSubtitle: String { data.bestAreKept ? "highlights of what you're keeping" : "a few of your best photos so far" }
+    private var bestLink: some View {
+        Button(data.bestAreKept ? "Show all kept" : "See all files") { store.filter = data.bestAreKept ? .verdict(.keep) : .all }.buttonStyle(.link)
+    }
+
     private var bestMoments: some View {
         VStack(alignment: .leading, spacing: 10) {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("Best moments").font(Theme.caption(19))
-                    Text("highlights from your collection").font(.system(size: Theme.sz(12))).foregroundStyle(.secondary)
+                    Text(bestTitle).font(Theme.caption(19))
+                    Text(bestSubtitle).font(.system(size: Theme.sz(12))).foregroundStyle(.secondary)
                     Spacer(minLength: 8)
-                    Button("Show all kept") { store.filter = .verdict(.keep) }.buttonStyle(.link)
+                    bestLink
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Best moments").font(Theme.caption(19))
+                    Text(bestTitle).font(Theme.caption(19))
                     FlowLayout(spacing: 10) {
-                        Text("highlights from your collection").font(.system(size: Theme.sz(12))).foregroundStyle(.secondary)
-                        Button("Show all kept") { store.filter = .verdict(.keep) }.buttonStyle(.link)
+                        Text(bestSubtitle).font(.system(size: Theme.sz(12))).foregroundStyle(.secondary)
+                        bestLink
                     }
                 }
             }
             let best = data.best
             GeometryReader { g in
-                let cols = g.size.width > 900 ? 3 : 2
+                let cols = g.size.width > 900 && best.count >= 7 ? 3 : 2
                 HStack(spacing: 4) {
                     if let first = best.first { MosaicTile(item: first).frame(width: g.size.width * (cols == 3 ? 0.42 : 0.5)) }
                     VStack(spacing: 4) {
@@ -189,7 +213,7 @@ struct OverviewView: View {
                         .foregroundStyle(by: .value("Suggestion", row.verdict))
                         .cornerRadius(2)
                 }
-                .chartForegroundStyleScale(domain: Verdict.sortOrder.map(\.displayName) + ["No suggestion yet"],
+                .chartForegroundStyleScale(domain: Verdict.sortOrder.map(\.displayName) + ["No suggestion"],
                                            range: Verdict.sortOrder.map(\.color) + [Color.secondary.opacity(0.35)])
                 .chartLegend(.hidden)
                 .chartXAxis { AxisMarks { _ in AxisValueLabel() } }
@@ -404,6 +428,8 @@ struct OverviewData {
         let name: String; let fullPlace: String?; let coordinate: CLLocationCoordinate2D; let count: Int
     }
     var best: [MediaItem] = []
+    /// Highlights of what you or the AI kept; before there are enough of those, good-looking photos from anywhere in the library.
+    var bestAreKept = true
     var years: [YearRow] = []
     var categories: [(String, Int)] = []
     var pins: [Pin] = []
@@ -419,30 +445,38 @@ struct OverviewData {
             ids.count <= n ? ids : stride(from: 0, to: ids.count, by: max(1, ids.count / n)).map { ids[$0] }
         }
         // Best moments: the sharpest, most keepable photos of everything kept.
-        let rows = (try? db.query("""
+        func photos(_ which: String) -> [[String: Any]] { (try? db.query("""
             SELECT path, filename, kind, verdict, title, best_date, place, ai_keep, ai_category, whatsapp, screenshot, near_dup_group, sha256
-            FROM listing WHERE verdict='keep' AND kind='photo' AND sensitive IS NULL AND exact_dup_of IS NULL AND \(LibraryFilter.inPlace)
+            FROM listing WHERE \(which) AND kind='photo' AND sensitive IS NULL AND exact_dup_of IS NULL AND \(LibraryFilter.inPlace)
             ORDER BY (COALESCE(ai_keep,0) * (1 + COALESCE(ai_quality,2)) + COALESCE(aesthetic,0)) DESC LIMIT 60
-            """)) ?? []
+            """)) ?? [] }
+        var rows = photos("verdict='keep'")
+        if rows.count < 5 {
+            d.bestAreKept = false
+            rows = photos("(verdict IS NULL OR verdict IN ('keep','review')) AND COALESCE(issues,'')='' AND COALESCE(screenshot,0) < 0.5")
+        }
         // Prefer variety: at most two photos from the same day.
-        var perDay: [String: Int] = [:]
-        for r in rows {
-            let day = String((r["best_date"] as? String ?? "").prefix(10))
-            if perDay[day, default: 0] >= 2 { continue }
-            perDay[day, default: 0] += 1
+        var perDay: [String: Int] = [:], more: [[String: Any]] = []
+        func add(_ r: [String: Any]) {
             d.best.append(MediaItem(
                 path: r["path"] as! String, filename: r["filename"] as? String ?? "", kind: .photo,
-                verdict: .keep, title: r["title"] as? String, date: (r["best_date"] as? String).flatMap { iso.date(from: $0) },
+                verdict: (r["verdict"] as? String).flatMap(Verdict.init(rawValue:)), title: r["title"] as? String, date: (r["best_date"] as? String).flatMap { iso.date(from: $0) },
                 place: r["place"] as? String, keep: r["ai_keep"] as? Double, category: r["ai_category"] as? String,
                 whatsapp: r["whatsapp"] as? Double ?? 0, screenshot: 0, nearGroup: nil, sha: r["sha256"] as? String ?? ""))
-            if d.best.count == 9 { break }
         }
+        for r in rows where d.best.count < 9 {
+            let day = String((r["best_date"] as? String ?? "").prefix(10))
+            if perDay[day, default: 0] >= 2 { more.append(r); continue }
+            perDay[day, default: 0] += 1
+            add(r)
+        }
+        for r in more.prefix(max(0, 7 - d.best.count)) { add(r) }
         // Years × verdict. Exact copies already carry verdict 'duplicate'.
         for r in (try? db.query("""
             SELECT substr(best_date,1,4) y, COALESCE(verdict,'none') v, COUNT(*) n
             FROM listing WHERE best_date IS NOT NULL GROUP BY y, v ORDER BY y
             """)) ?? [] {
-            let v = (r["v"] as? String).flatMap(Verdict.init(rawValue:))?.displayName ?? "No suggestion yet"
+            let v = (r["v"] as? String).flatMap(Verdict.init(rawValue:))?.displayName ?? "No suggestion"
             d.years.append(YearRow(year: r["y"] as? String ?? "?", verdict: v, count: Int(r["n"] as? Int64 ?? 0)))
         }
         if let a = d.years.first?.year, let b = d.years.last?.year { d.span = a == b ? a : "\(a) to \(b)" }
@@ -566,6 +600,7 @@ struct CleanupCardView: View {
                 if card.samples.isEmpty { Color.clear.frame(height: 44) }
             }
             .frame(height: 44)
+            Spacer(minLength: 0)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
                     reviewButton

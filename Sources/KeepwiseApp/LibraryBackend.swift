@@ -197,6 +197,12 @@ actor LibraryReader {
         }
     }
 
+    /// The photos read most recently, to show a first scan at work.
+    func latestPhotos(_ n: Int) -> [MediaItem] {
+        ((try? db.query("SELECT \(Self.itemColumns) FROM listing AS media WHERE kind='photo' AND sensitive IS NULL AND missing IS NULL ORDER BY rowid DESC LIMIT \(n)")) ?? [])
+            .map(MediaItem.init(row:))
+    }
+
     /// A list, straight from the list index: the rows' records are never read.
     private func list(_ columns: String, where clause: String, _ args: [Any?], orderBy: String, limit: Int? = nil) throws -> [[String: Any]] {
         try db.query("SELECT \(columns) FROM listing AS media WHERE \(clause) ORDER BY \(orderBy)" + (limit.map { " LIMIT \($0)" } ?? ""), args)
@@ -436,7 +442,7 @@ actor LibraryReader {
         let stale = "size_bytes>=\(big) AND (relevance<0.2 OR relevance IS NULL) AND moved_to IS NULL AND missing IS NULL"
         let rows = try timed("  facet pass") { try db.query("""
             SELECT verdict, COUNT(*) n, SUM(size_bytes) b,
-              SUM(\(ScoreSQL.homeReview)) waiting,
+              SUM(\(ScoreSQL.homeReview)) waiting, SUM(iif(\(ScoreSQL.homeReview), size_bytes, 0)) waitingb,
               SUM(analyzed_at IS NULL AND exact_dup_of IS NULL) un, SUM(iif(analyzed_at IS NULL AND exact_dup_of IS NULL, size_bytes, 0)) unb,
               SUM(exact_dup_of IS NOT NULL AND moved_to IS NULL AND missing IS NULL) dup,
               SUM(iif(exact_dup_of IS NOT NULL AND moved_to IS NULL AND missing IS NULL, size_bytes, 0)) dupb,
@@ -463,12 +469,12 @@ actor LibraryReader {
             let v = (r["verdict"] as? String).flatMap(Verdict.init(rawValue:))
             add(.all, i(r, "n"), b(r, "b"))
             f.toReview += i(r, "waiting")
+            add(.needsEyes, i(r, "waiting"), b(r, "waitingb"))
             if let v {
                 // Junk and copies count only files still in place (moved-out and missing ones aren't offered again).
                 if v == .junk || v == .duplicate { add(.verdict(v), i(r, "open"), b(r, "openb")) } else { add(.verdict(v), i(r, "n"), b(r, "b")) }
                 if v != .duplicate { add(.verdict(.duplicate), i(r, "dup"), b(r, "dupb")) }
                 if v == .junk { add(.safeToClear, i(r, "safe"), b(r, "safeb")) }
-                if v == .review { add(.needsEyes, i(r, "open"), b(r, "openb")) }
             } else {
                 add(.unanalysed, i(r, "un"), b(r, "unb"))
                 add(.verdict(.duplicate), i(r, "dup"), b(r, "dupb"))

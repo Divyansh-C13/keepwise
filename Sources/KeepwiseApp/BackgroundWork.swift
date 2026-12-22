@@ -145,9 +145,6 @@ struct BackgroundWorkSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Working in the background").font(Theme.caption(20, weight: .bold))
-            if work.running.isEmpty {
-                Text("Nothing is scanning or checking with AI right now.").foregroundStyle(.secondary)
-            }
             ForEach(work.running) { WorkCard(w: $0) }
             if !work.finished.isEmpty {
                 Text("Finished recently").font(.system(size: Theme.sz(15), weight: .semibold)).padding(.top, 6)

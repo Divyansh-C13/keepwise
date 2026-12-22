@@ -16,8 +16,8 @@ struct ActivityView: View {
         @Bindable var store = store
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                if !(work.running.isEmpty == false && !jobs.running) { job }
-                BackgroundWorkSection()
+                if jobs.running || !jobs.title.isEmpty || work.running.isEmpty { job }
+                if !work.running.isEmpty || !work.finished.isEmpty { BackgroundWorkSection() }
                 sectionPicker
                 if store.activityTab == "recent" {
                     RecentChanges()
@@ -26,7 +26,7 @@ struct ActivityView: View {
                     if !store.config.localOnly { usageLink }
                     if !jobs.log.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("Log").font(Theme.caption(16))
+                            Text("Details of this session").font(Theme.caption(16))
                             Text(jobs.log.joined(separator: "\n"))
                                 .font(.system(size: Theme.sz(11), design: .monospaced)).foregroundStyle(.secondary)
                                 .textSelection(.enabled)
@@ -71,7 +71,7 @@ struct ActivityView: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(maxWidth: 320)
+            .fixedSize()
         }
     }
 
@@ -142,7 +142,7 @@ struct ActivityView: View {
             }.font(.system(size: Theme.sz(18)))
             VStack(alignment: .leading, spacing: 3) {
                 Text("Nothing running").font(.system(size: Theme.sz(13.5), weight: .semibold))
-                Text(jobs.title.isEmpty ? "Add a folder or start a review from the main window." : "Last: \(jobs.title)")
+                Text(jobs.title.isEmpty ? "Folders being read and AI checks show up here." : "Last: \(jobs.title)")
                     .font(.system(size: Theme.sz(12))).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -179,9 +179,10 @@ struct ActivityView: View {
         if batches.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Recovery").font(Theme.caption(20, weight: .bold))
-                Text("No cleanup batches found. Reconnect the drive or choose a folder containing a Keepwise move log.")
-                    .foregroundStyle(.secondary)
-                chooseReceipt
+                Text("Nothing has been moved yet. When you move files to a Cleanup folder, each batch is listed here and one click puts it back.")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                chooseReceipt.padding(.top, 6)
+                    .help("For files moved with another copy of Keepwise, or on a drive that was away")
             }
         } else {
             VStack(alignment: .leading, spacing: 10) {
@@ -217,15 +218,15 @@ struct ActivityView: View {
             let picker = NSOpenPanel()
             picker.canChooseFiles = false
             picker.canChooseDirectories = true
-            picker.message = "Choose the cleanup folder with your keepwise-moves log. This only lists its batches."
+            picker.message = "Choose a Cleanup folder Keepwise moved files to. Its batches are only listed; nothing moves."
             guard picker.runModal() == .OK, let folder = picker.url else { return }
             MoveService.remember(folder)
             Task {
                 await refreshBatches()
                 if !batches.contains(where: { Keepwise.canonicalPath($0.destination.path) == Keepwise.canonicalPath(folder.path) }) {
                     let alert = NSAlert()
-                    alert.messageText = "No readable cleanup logs found"
-                    alert.informativeText = "Choose the folder with the keepwise-moves file and reconnect its drive if necessary."
+                    alert.messageText = "No Keepwise batches in that folder"
+                    alert.informativeText = "Choose the folder you moved files to. It has a file in it whose name starts with “keepwise-moves”."
                     alert.runModal()
                 }
             }
