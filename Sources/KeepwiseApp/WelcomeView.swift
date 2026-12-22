@@ -213,7 +213,7 @@ struct WelcomeView: View {
                     Text("How Keepwise works").font(Theme.caption(25, weight: .bold))
                     step(1, "Add a folder", "Any folder or drive. Keepwise reads it where it is and finds copies, similar photos, faces, text and dates.")
                     step(2, "Review at your pace", "Keep a file, decide later or mark it for cleanup. These are only labels, so nothing moves yet.")
-                    step(3, "Move only what you approve", "Check the list, then move it to a Cleanup folder. Activity & Recovery puts any batch back.")
+                    step(3, "Move only what you approve", "Check the list, then move it to a Cleanup folder. Activity & Recovery puts any of it back.")
                     Divider()
                     VStack(alignment: .leading, spacing: 6) {
                         Text("AI").font(.system(size: Theme.sz(13), weight: .semibold))

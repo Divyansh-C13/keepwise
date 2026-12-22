@@ -726,10 +726,10 @@ func futureDocumentAndPrivacyPromptChecks() throws {
     check(descPrompt.contains("Mask account, card and ID numbers as XXXX1234"))
     check(!Prompts.cloudDisclosure.isEmpty)
 
-    // Learning suggestion wording uses "marked ... for cleanup — mark the other ... for cleanup".
+    // Learning suggestion wording: what you did, then the question.
     let sug = Learning.Suggestion(key: "source:whatsapp", verdict: .junk, labelled: 10, agreeing: 10, count: 25, bytes: 1_000_000)
     check(sug.description.contains("You marked 10 of 10"))
-    check(sug.description.contains("for cleanup — mark the other 25 for cleanup"))
+    check(sug.description.contains("for cleanup. Mark the other 25 too"))
     check(!sug.description.lowercased().contains("junk"))
 }
 

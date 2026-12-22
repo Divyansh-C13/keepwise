@@ -159,7 +159,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         return .terminateCancel
     }
-    @MainActor func applicationWillTerminate(_ notification: Notification) { Updater.shared.installOnQuit() }
+    @MainActor func applicationWillTerminate(_ notification: Notification) {
+        Updater.shared.installOnQuit()
+        AppRestart.reopenIfWanted()
+    }
 }
 
 extension Notification.Name {

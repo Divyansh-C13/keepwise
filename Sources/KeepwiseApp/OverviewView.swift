@@ -814,7 +814,7 @@ private struct GoalRow: View {
                 }
             }
         }
-        .help("Each file you decide counts once per day. Review pauses at your goal, then offers another batch.")
+        .help("Each file you decide counts once per day. Review pauses at your goal, then offers more.")
         .task(id: store.facetsVersion) { done = await store.reader.reviewedToday() }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
             Task { done = await store.reader.reviewedToday() }

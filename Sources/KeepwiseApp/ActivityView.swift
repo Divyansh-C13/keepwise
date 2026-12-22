@@ -178,7 +178,7 @@ struct ActivityView: View {
         if batches.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Recovery").font(Theme.caption(20, weight: .bold))
-                Text("Nothing has been moved yet. When you move files to a Cleanup folder, each batch is listed here and one click puts it back.")
+                Text("Nothing has been moved yet. When you move files to a Cleanup folder, each move is listed here and one click puts it back.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 chooseReceipt.padding(.top, 6)
                     .help("For files moved with another copy of Keepwise, or on a drive that was away")
@@ -197,7 +197,7 @@ struct ActivityView: View {
                             chooseReceipt
                         }
                     }
-                    Text("Put Back checks the files before returning them to their original folders. Reconnect a drive to see its batches.")
+                    Text("Put Back checks the files before returning them to their original folders. Connect a drive to see what was moved to it.")
                         .font(.system(size: Theme.sz(12))).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -217,14 +217,14 @@ struct ActivityView: View {
             let picker = NSOpenPanel()
             picker.canChooseFiles = false
             picker.canChooseDirectories = true
-            picker.message = "Choose a Cleanup folder Keepwise moved files to. Its batches are only listed; nothing moves."
+            picker.message = "Choose a Cleanup folder Keepwise moved files to. Its moves are listed here; nothing is moved now."
             guard picker.runModal() == .OK, let folder = picker.url else { return }
             MoveService.remember(folder)
             Task {
                 await refreshBatches()
                 if !batches.contains(where: { Keepwise.canonicalPath($0.destination.path) == Keepwise.canonicalPath(folder.path) }) {
                     let alert = NSAlert()
-                    alert.messageText = "No Keepwise batches in that folder"
+                    alert.messageText = "Keepwise hasn’t moved files to that folder"
                     alert.informativeText = "Choose the folder you moved files to. It has a file in it whose name starts with “keepwise-moves”."
                     alert.runModal()
                 }

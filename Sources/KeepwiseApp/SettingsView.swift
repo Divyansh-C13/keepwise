@@ -66,13 +66,19 @@ struct AIProviderSettings: View {
 
             Section {
                 DisclosureGroup(isExpanded: $showAdvanced) {
-                    Slider(value: $store.config.keepThreshold, in: 0.05...0.95, step: 0.05) {
-                        Text("Keep when score ≥ \(Int((store.config.keepThreshold * 100).rounded()))%")
+                    Slider(value: $store.config.keepThreshold, in: 0.1...0.95, step: 0.05) {
+                        Text("Suggest Keep from \(Int((store.config.keepThreshold * 100).rounded()))% up")
                     }
-                    Slider(value: $store.config.junkThreshold, in: 0.05...0.95, step: 0.05) {
-                        Text("Suggest cleanup when score ≤ \(Int((store.config.junkThreshold * 100).rounded()))%")
+                    .onChange(of: store.config.keepThreshold) { _, keep in   // the two never cross
+                        if store.config.junkThreshold > keep - 0.049 { store.config.junkThreshold = max(0.05, keep - 0.05) }
                     }
-                    Text("Anything between the two is left for you to decide.")
+                    Slider(value: $store.config.junkThreshold, in: 0.05...0.9, step: 0.05) {
+                        Text("Suggest cleanup up to \(Int((store.config.junkThreshold * 100).rounded()))%")
+                    }
+                    .onChange(of: store.config.junkThreshold) { _, junk in
+                        if store.config.keepThreshold < junk + 0.049 { store.config.keepThreshold = min(0.95, junk + 0.05) }
+                    }
+                    Text("How sure the AI must be that a file is worth keeping. Anything between the two is left for you to decide.")
                         .font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
                     if !store.config.localOnly {
                         if store.config.aiProvider == .claude {
@@ -81,19 +87,19 @@ struct AIProviderSettings: View {
                                 Text("Medium").tag("medium")
                                 Text("High").tag("high")
                             }
-                            Stepper("Parallel requests: \(store.config.claudeConcurrency)", value: Binding(
+                            Stepper("Files checked at once: \(store.config.claudeConcurrency)", value: Binding(
                                 get: { store.config.claudeConcurrency },
                                 set: { store.config.claudeConcurrencySetting = $0 }), in: 1...16)
                         } else {
-                            Stepper("Parallel requests: \(store.config.concurrency)", value: $store.config.concurrency, in: 1...40)
-                            Picker("Preview image size sent", selection: $store.config.imageMaxPixel) {
+                            Stepper("Files checked at once: \(store.config.concurrency)", value: $store.config.concurrency, in: 1...40)
+                            Picker("Size of the preview sent", selection: $store.config.imageMaxPixel) {
                                 Text("768 px (faster)").tag(768)
                                 Text("1024 px (balanced)").tag(1024)
                                 Text("1536 px (sharper text)").tag(1536)
                             }
                             LabeledContent("Suggestion model", value: store.config.decisionModel.friendlyModel)
                             VStack(alignment: .leading, spacing: 4) {
-                                Text("Description fallback order").font(.system(size: Theme.sz(11.5), weight: .medium)).foregroundStyle(.secondary)
+                                Text("Models used for descriptions, in order").font(.system(size: Theme.sz(11.5), weight: .medium)).foregroundStyle(.secondary)
                                 ForEach(Array(store.config.describeChain.enumerated()), id: \.offset) { i, m in
                                     Text("\(i + 1). \(store.config.limit(m)?.name ?? m)")
                                         .font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
@@ -655,10 +661,14 @@ struct AboutSettings: View {
 
             Section {
                 if !pendingRestore.isEmpty {
-                    Text("Restore scheduled for the next launch. Close other Keepwise apps and MCP clients, then quit and reopen Keepwise.")
-                    Button("Cancel Scheduled Restore") {
-                        UserDefaults.standard.removeObject(forKey: "restoreOnLaunch." + Keepwise.defaultDatabaseURL.path)
-                        restoreStatus = nil
+                    Text("Your library goes back to the safety copy when Keepwise next opens. If another app uses Keepwise, such as Claude, quit it first.")
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Button("Restart Now") { AppRestart.now() }
+                        Button("Cancel Scheduled Restore") {
+                            UserDefaults.standard.removeObject(forKey: "restoreOnLaunch." + Keepwise.defaultDatabaseURL.path)
+                            restoreStatus = nil
+                        }
                     }
                 }
                 if backups.isEmpty {
@@ -690,7 +700,7 @@ struct AboutSettings: View {
             }
 
             Section {
-                Text("Original photos and files are never edited or deleted. Use Activity & Recovery to put moved files back. Recover trashed files in Finder before emptying Trash. The command-line tool and MCP server share this database.")
+                Text("Original photos and files are never edited or deleted. Use Activity & Recovery to put moved files back. Recover trashed files in Finder before emptying the Trash. The keepwise command and the Claude connection use this same library.")
                     .font(.system(size: Theme.sz(12))).foregroundStyle(.secondary)
             }
         }
@@ -705,10 +715,11 @@ struct AboutSettings: View {
         .confirmationDialog("Restore safety copy from \(restoring?.date.formatted(date: .abbreviated, time: .shortened) ?? "")?",
                             isPresented: Binding(get: { restoring != nil }, set: { if !$0 { restoring = nil } }),
                             presenting: restoring) { item in
-            Button("Restore on Next Launch", role: .destructive) { restoreBackup(item.url) }
+            Button("Restart and Restore") { restoreBackup(item.url, now: true) }
+            Button("Restore Next Time Keepwise Opens") { restoreBackup(item.url) }
             Button("Cancel", role: .cancel) { restoring = nil }
         } message: { _ in
-            Text("Quit and reopen Keepwise to restore. It will verify this copy and back up your current library first. The restore stops if another Keepwise process is using the library.")
+            Text("Your choices, notes, people and AI results go back to how they were then. Your library as it is now is saved first, so you can come back to it. Photos and files on disk stay as they are. If another app uses Keepwise, such as Claude, quit it first.")
         }
     }
 
@@ -739,7 +750,7 @@ struct AboutSettings: View {
         }.value
     }
 
-    private func restoreBackup(_ backupURL: URL) {
+    private func restoreBackup(_ backupURL: URL, now: Bool = false) {
         checkingBackup = true
         restoreStatus = "Checking the safety copy…"
         Task {
@@ -748,6 +759,7 @@ struct AboutSettings: View {
                 try await Task.detached(priority: .userInitiated) { try LibraryRecovery.validate(backupURL) }.value
                 pendingRestore = backupURL.path
                 restoreStatus = nil
+                if now { AppRestart.now() }
             } catch {
                 restoreStatus = "Couldn’t schedule restore. \(error.localizedDescription)"
             }

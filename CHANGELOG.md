@@ -25,6 +25,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Library details**, **File details** and other fold-outs open from anywhere on their title, not only the small arrow.
 - When files are left out of a move, the reasons are full sentences, with the file name first.
 - Photos fill the whole row at every thumbnail size.
+- Restoring a safety copy can restart Keepwise for you: **Restart and Restore**.
+- “Keepwise noticed…” makes one suggestion when two rules point at the same files.
+- The two limits in Advanced sorting can no longer contradict each other.
 - Large libraries open much faster. Counts, lists and Home are answered from one index, and coming back to Home is immediate.
 - **To Review** counts the files that need a decision, not every file.
 - Suggestions Keepwise isn't sure about are called "Needs a look". "Decide Later" is only ever your own choice.
