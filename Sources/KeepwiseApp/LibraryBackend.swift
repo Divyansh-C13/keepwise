@@ -17,8 +17,10 @@ struct ItemQuery: Codable, @unchecked Sendable, Equatable {
         a.filter == b.filter && a.search == b.search && a.sort == b.sort && a.extra == b.extra && a.refinements == b.refinements
     }
 
+    /// Everything here is in the list index, so a list is put in order without reading the files' records.
+    /// (Folder then name rather than path: the same order, but already in the index.)
     var orderBy: String {
-        (filter.groupColumn.map { "\($0), " } ?? "") + sort.sql + ", path"
+        (filter.groupColumn.map { "\($0), " } ?? "") + sort.sql + ", folder, filename"
     }
 
     var groupingMode: DaySection.Mode {
@@ -126,7 +128,11 @@ actor LibraryReader {
     /// KEEPWISE_TIMING=1 logs each UI query's time to stderr.
     private let timing = ProcessInfo.processInfo.environment["KEEPWISE_TIMING"] == "1"
 
-    init(url: URL = Keepwise.defaultDatabaseURL) throws { db = try Database(url: url) }
+    init(url: URL = Keepwise.defaultDatabaseURL) throws {
+        db = try Database(url: url)
+        // Reads come through the memory-mapped file; a big private page cache per connection is wasted memory.
+        try db.exec("PRAGMA cache_size=-8192")
+    }
 
     private func timed<T>(_ name: String, _ body: () throws -> T) rethrows -> T {
         guard timing else { return try body() }
@@ -144,18 +150,21 @@ actor LibraryReader {
     /// Unticked folders (and offline drives) left out of everything.
     private(set) var hiding: [String] = []
 
-    /// Narrows every list, count, card and the Overview to one folder, minus unticked folders. A temporary view named
-    /// `media` on this connection shadows the real table for unqualified names, so the queries themselves don't
-    /// change; the folder tree reads `main.media` directly and always sees everything.
+    /// Narrows every list, count, card and the Overview to one folder, minus unticked folders. Temporary views named
+    /// `listing` (lists and counts) and `media` (the full records) on this connection do the narrowing, so the queries
+    /// themselves don't change; the folder tree reads `main.media` directly and always sees everything.
     func setScope(_ folder: String?, hiding: [String] = []) throws {
         guard folder != scope || hiding != self.hiding else { return }
         try db.exec("DROP VIEW IF EXISTS temp.media")
-        if let cond = FolderScope.literalCondition(folder: folder, hiding: hiding) {
-            try db.exec("CREATE TEMP VIEW media AS SELECT rowid AS rowid, * FROM main.media WHERE \(cond)")
-        }
+        let cond = FolderScope.literalCondition(folder: folder, hiding: hiding)
+        if let cond { try db.exec("CREATE TEMP VIEW media AS SELECT rowid AS rowid, * FROM main.media WHERE \(cond)") }
+        try db.setListing(cond)
         scope = folder
         self.hiding = hiding
     }
+
+    /// The list index has just been built (by the writer): switch this connection over to it.
+    func useListIndex() throws { try db.setListing(FolderScope.literalCondition(folder: scope, hiding: hiding)) }
 
     /// Folder tree numbers (whole library) and which folders you've reviewed.
     func folderState() throws -> ([FolderStat], [String: FolderReview]) {
@@ -166,7 +175,7 @@ actor LibraryReader {
     func undecidedReview(in folder: String, excluding hidden: [String]) throws -> [String] {
         guard let c = FolderScope.literalCondition(folder: folder, hiding: hidden) else { return [] }
         return try db.query("""
-            SELECT path FROM main.media WHERE \(c) AND verdict='review' AND user_verdict IS NULL
+            SELECT \(Database.listedPath) AS path FROM \(db.wholeListing) WHERE \(c) AND verdict='review' AND user_verdict IS NULL
             AND moved_to IS NULL AND missing IS NULL
             """).compactMap { $0["path"] as? String }
     }
@@ -191,7 +200,40 @@ actor LibraryReader {
 
     /// `countAll: false` skips counting past the limit (the quick first screenful).
     func items(_ q: ItemQuery, limit: Int, countAll: Bool = true) throws -> ItemPage {
-        try timed("items \(q.filter.title) / \(q.sort.short) ≤\(limit)") { try loadItems(q, limit: limit, countAll: countAll) }
+        try timed("items \(q.filter.title) / \(q.sort.short) ≤\(limit)") {
+            try db.stoppingWhenCancelled { try loadItems(q, limit: limit, countAll: countAll) }
+        }
+    }
+
+    /// A list, straight from the list index: the rows' records are never read.
+    private func list(_ columns: String, where clause: String, _ args: [Any?], orderBy: String, limit: Int? = nil) throws -> [[String: Any]] {
+        try db.query("SELECT \(columns) FROM listing AS media WHERE \(clause) ORDER BY \(orderBy)" + (limit.map { " LIMIT \($0)" } ?? ""), args)
+    }
+
+    private static let itemColumns = """
+        path, filename, kind, verdict, title, best_date, place, ai_keep, ai_category, whatsapp, screenshot, near_dup_group, sha256,
+        exact_dup_of, protected, issues, best_of_group, size_bytes, unit, sensitive, doc_class, missing, moved_to, keep_p,
+        relevance, priority, expires
+        """
+
+    /// Exact copies borrow their original's title (the original may be outside the folder you're looking at).
+    private func titles(for shas: [String]) throws -> [String: String] {
+        guard !shas.isEmpty, let json = String(data: try JSONEncoder().encode(shas), encoding: .utf8) else { return [:] }
+        let rows = try db.query("""
+            SELECT sha256, title FROM \(db.wholeListing) WHERE title IS NOT NULL AND exact_dup_of IS NULL
+            AND sha256 IN (SELECT value FROM json_each(?))
+            """, [json])
+        return Dictionary(rows.compactMap { r in (r["sha256"] as? String).flatMap { s in (r["title"] as? String).map { (s, $0) } } },
+                          uniquingKeysWith: { a, _ in a })
+    }
+
+    /// How many files each folder unit holds (only in its record, so just for the units on this page).
+    private func unitFiles(_ paths: [String]) throws -> [String: Int] {
+        var out: [String: Int] = [:]
+        for p in paths.prefix(2_000) {
+            if let n = try db.query("SELECT json_extract(record, '$.unitFiles') n FROM main.media WHERE path=?", [p]).first?["n"] as? Int64 { out[p] = Int(n) }
+        }
+        return out
     }
 
     private func loadItems(_ q: ItemQuery, limit: Int, countAll: Bool) throws -> ItemPage {
@@ -200,19 +242,19 @@ actor LibraryReader {
         guard let (clause, args) = try whereClause(q) else {
             return ItemPage(items: [], sections: [], indexByPath: [:], sectionStarts: [], total: 0, version: version)
         }
-        // Exact copies borrow their original's title (from main.media so scoped folders still find originals outside the folder).
-        let rows = try db.query("""
-            SELECT path, filename, kind, verdict, COALESCE(title, (SELECT o.title FROM main.media o WHERE o.path = media.exact_dup_of)) AS title,
-                   best_date, place, ai_keep, ai_category, whatsapp, screenshot, near_dup_group, sha256, exact_dup_of, protected, issues,
-                   best_of_group, size_bytes, unit, CASE WHEN unit IS NOT NULL THEN json_extract(record, '$.unitFiles') END AS unit_files,
-                   sensitive, doc_class, missing, moved_to, keep_p, relevance, priority, expires
-            FROM media WHERE \(clause) ORDER BY \(q.orderBy) LIMIT \(limit)
-            """, args)
+        var items = try list(Self.itemColumns, where: clause, args, orderBy: q.orderBy, limit: limit).map(MediaItem.init(row:))
         try Task.checkCancellation()
-        let items = rows.map(MediaItem.init(row:))
+        let borrowed = try titles(for: items.filter { $0.title == nil && $0.exactCopy }.map(\.sha))
+        let units = try unitFiles(items.filter { $0.unit != nil }.map(\.path))
+        if !borrowed.isEmpty || !units.isEmpty {
+            for i in items.indices {
+                if items[i].title == nil, items[i].exactCopy { items[i].title = borrowed[items[i].sha] }
+                if items[i].unit != nil { items[i].unitFiles = units[items[i].path] }
+            }
+        }
         var total = items.count
         if items.count >= limit && countAll {
-            total = Int((try db.query("SELECT COUNT(*) n FROM media WHERE \(clause)", args).first?["n"] as? Int64) ?? Int64(items.count))
+            total = Int((try db.query("SELECT COUNT(*) n FROM listing AS media WHERE \(clause)", args).first?["n"] as? Int64) ?? Int64(items.count))
         }
         try Task.checkCancellation()
         let sections = DaySection.group(items, mode: q.groupingMode)
@@ -227,7 +269,17 @@ actor LibraryReader {
     /// Every path matching (no page limit) — for Move list / Export / bulk verdicts.
     func paths(_ q: ItemQuery) throws -> [String] {
         guard let (clause, args) = try whereClause(q) else { return [] }
-        return try db.query("SELECT path FROM media WHERE \(clause) ORDER BY \(q.orderBy)", args).compactMap { $0["path"] as? String }
+        return try list("path", where: clause, args, orderBy: q.orderBy).compactMap { $0["path"] as? String }
+    }
+
+    /// The next files to review: `batch` of them (nil = all) from where you left off, and the one after.
+    func reviewQueue(_ q: ItemQuery, saved: String?, batch: Int?) throws -> (paths: [String], start: Int, following: String?) {
+        guard let (clause, args) = try whereClause(q) else { return ([], 0, nil) }
+        let all = try list("path", where: clause, args, orderBy: q.orderBy).compactMap { $0["path"] as? String }
+        let start = ReviewPosition.start(all, saved: saved)
+        guard let batch else { return (all, start, nil) }
+        let end = min(all.count, start + batch)
+        return (Array(all[start..<end]), 0, end < all.count ? all[end] : nil)
     }
 
     /// The given paths that are still in place (not moved out by Keepwise, not missing).
@@ -263,16 +315,18 @@ actor LibraryReader {
         }
         if whole {
             let visible = FolderScope.literalCondition(folder: nil, hiding: hidden) ?? "1=1"
-            let total = Int(try db.query("SELECT COUNT(*) n FROM main.media WHERE \(visible)").first?["n"] as? Int64 ?? 0)
+            let total = Int(try db.query("SELECT COUNT(*) n FROM \(db.wholeListing) WHERE \(visible)").first?["n"] as? Int64 ?? 0)
             let eligible = try db.query("SELECT path FROM main.media WHERE \(visible) AND \(eligSQL) ORDER BY best_date DESC, path")
                 .compactMap { $0["path"] as? String }
             return (eligible, max(0, total - eligible.count))
         }
         guard folder == scope else { throw CancellationError() }
         guard let (clause, args) = try whereClause(query) else { return ([], 0) }
-        let total = Int(try db.query("SELECT COUNT(*) n FROM media WHERE \(clause)", args).first?["n"] as? Int64 ?? 0)
-        let eligible = try db.query("SELECT path FROM media WHERE (\(clause)) AND \(eligSQL) ORDER BY \(query.orderBy)", args)
-            .compactMap { $0["path"] as? String }
+        let total = Int(try db.query("SELECT COUNT(*) n FROM listing AS media WHERE \(clause)", args).first?["n"] as? Int64 ?? 0)
+        // Who may be sent is decided from the full record, so only the rows this list matches are read.
+        let ok = Set(try db.query("SELECT path FROM main.media WHERE rowid IN (SELECT rowid FROM listing AS media WHERE \(clause)) AND \(eligSQL)", args)
+            .compactMap { $0["path"] as? String })
+        let eligible = try list("path", where: clause, args, orderBy: query.orderBy).compactMap { $0["path"] as? String }.filter(ok.contains)
         return (eligible, max(0, total - eligible.count))
     }
 
@@ -369,7 +423,7 @@ actor LibraryReader {
     /// Volumes referenced by any file in the library (including missing files on unplugged drives), plus which ones have missing rows.
     func volumeStatus() -> (all: Set<String>, missing: Set<String>) {
         var all = Set<String>(), miss = Set<String>()
-        for r in (try? db.query("SELECT DISTINCT folder, COALESCE(missing, 0) AS miss FROM main.media WHERE folder LIKE '/Volumes/%' AND moved_to IS NULL")) ?? [] {
+        for r in (try? db.query("SELECT DISTINCT folder, COALESCE(missing, 0) AS miss FROM \(db.wholeListing) WHERE folder >= '/Volumes/' AND folder < '/Volumes0' AND moved_to IS NULL")) ?? [] {
             guard let f = r["folder"] as? String, let vol = DriveRecovery.volume(f) else { continue }
             all.insert(vol)
             if (r["miss"] as? Int64 ?? 0) != 0 { miss.insert(vol) }
@@ -377,20 +431,20 @@ actor LibraryReader {
         return (all, miss)
     }
 
-    // MARK: counts (a handful of grouped passes over covering / partial indexes)
+    // MARK: counts (a handful of grouped passes over the list index)
 
-    func facets() throws -> LibraryFacets { try timed("facets (all counts)") { try loadFacets() } }
+    func facets() throws -> LibraryFacets { try timed("facets (all counts)") { try db.stoppingWhenCancelled { try loadFacets() } } }
 
     private func loadFacets() throws -> LibraryFacets {
         var f = LibraryFacets()
         f.version = dataVersion()
         func i(_ r: [String: Any], _ k: String) -> Int { Int(r[k] as? Int64 ?? 0) }
         // Kinds: count-only, straight off media_kind. Their sum gives the 1% offset for "big".
-        let kc = Dictionary(uniqueKeysWithValues: try timed("  kinds") { try db.query("SELECT kind, COUNT(*) n FROM media GROUP BY kind") }.compactMap { r in
+        let kc = Dictionary(uniqueKeysWithValues: try timed("  kinds") { try db.query("SELECT kind, COUNT(*) n FROM listing AS media GROUP BY kind") }.compactMap { r in
             (r["kind"] as? String).flatMap(MediaKind.init).map { ($0, i(r, "n")) }
         })
         let big = try timed("  big threshold") { try bigThreshold(total: kc.values.reduce(0, +)) }
-        f.counts[.newFiles] = Int(try db.query("SELECT COUNT(*) n FROM media WHERE " + FolderScope.fresh("media")).first?["n"] as? Int64 ?? 0)
+        f.counts[.newFiles] = Int(try db.query("SELECT COUNT(*) n FROM listing AS media WHERE " + FolderScope.fresh("media")).first?["n"] as? Int64 ?? 0)
         let safe = ScoreSQL.cleanupEligibility
         let stale = "size_bytes>=\(big) AND (relevance<0.2 OR relevance IS NULL) AND moved_to IS NULL AND missing IS NULL"
         let rows = try timed("  facet pass") { try db.query("""
@@ -411,7 +465,7 @@ actor LibraryReader {
               SUM(iif(\(safe), 1, 0)) safe, SUM(iif(\(safe), size_bytes, 0)) safeb,
               SUM(iif(\(stale), 1, 0)) big, SUM(iif(\(stale), size_bytes, 0)) bigb,
               SUM(missing IS NULL AND moved_to IS NULL) open, SUM(iif(missing IS NULL AND moved_to IS NULL, size_bytes, 0)) openb
-            FROM media GROUP BY verdict
+            FROM listing AS media GROUP BY verdict
             """) }
         func b(_ r: [String: Any], _ k: String) -> Int64 { (r[k] as? Int64) ?? Int64(r[k] as? Double ?? 0) }
         func add(_ filter: LibraryFilter, _ n: Int, _ bytes: Int64 = 0) {
@@ -445,7 +499,7 @@ actor LibraryReader {
         // Issues: one row per distinct combination, split here.
         for r in try db.query("""
             SELECT issues, (missing IS NULL AND moved_to IS NULL) open, COUNT(*) n, SUM(size_bytes) b
-            FROM media WHERE issues IS NOT NULL GROUP BY issues, open
+            FROM listing AS media WHERE issues IS NOT NULL GROUP BY issues, open
             """) {
             let open = i(r, "open") != 0
             for s in (r["issues"] as? String ?? "").split(separator: ",") {
@@ -462,26 +516,26 @@ actor LibraryReader {
 
     /// "Big": over 100 MB, or in the top 1% by size (at least 10 MB) for libraries of small files.
     private func bigThreshold(total: Int) throws -> Int64 {
-        let p99 = try db.query("SELECT size_bytes s FROM media ORDER BY size_bytes DESC LIMIT 1 OFFSET \(total / 100)")
+        let p99 = try db.query("SELECT size_bytes s FROM listing AS media ORDER BY size_bytes DESC LIMIT 1 OFFSET \(total / 100)")
             .first?["s"] as? Int64 ?? 104_857_600
         return min(104_857_600, max(10_485_760, p99))
     }
 
-    func lists() throws -> LibraryLists { try timed("lists (sidebar)") { try loadLists() } }
+    func lists() throws -> LibraryLists { try timed("lists (sidebar)") { try db.stoppingWhenCancelled { try loadLists() } } }
 
     private func loadLists() throws -> LibraryLists {
         var l = LibraryLists()
         func pairs(_ sql: String) throws -> [(String, Int)] {
             try timed("  " + sql.prefix(40)) { try db.query(sql) }.compactMap { r in (r["k"] as? String).map { ($0, Int(r["n"] as? Int64 ?? 0)) } }
         }
-        l.categories = try pairs("SELECT ai_category k, COUNT(*) n FROM media WHERE ai_category IS NOT NULL GROUP BY k ORDER BY n DESC LIMIT 60")
-        l.places = try pairs("SELECT place k, COUNT(*) n FROM media WHERE place IS NOT NULL GROUP BY k ORDER BY n DESC LIMIT 200")
-        l.folders = try pairs("SELECT folder k, COUNT(*) n FROM media WHERE folder IS NOT NULL GROUP BY k ORDER BY n DESC LIMIT 100")
-        l.docClasses = try pairs("SELECT doc_class k, COUNT(*) n FROM media WHERE doc_class IS NOT NULL GROUP BY k ORDER BY n DESC")
+        l.categories = try pairs("SELECT ai_category k, COUNT(*) n FROM listing AS media WHERE ai_category IS NOT NULL GROUP BY k ORDER BY n DESC LIMIT 60")
+        l.places = try pairs("SELECT place k, COUNT(*) n FROM listing AS media WHERE place IS NOT NULL GROUP BY k ORDER BY n DESC LIMIT 200")
+        l.folders = try pairs("SELECT folder k, COUNT(*) n FROM listing AS media WHERE folder IS NOT NULL GROUP BY k ORDER BY n DESC LIMIT 100")
+        l.docClasses = try pairs("SELECT doc_class k, COUNT(*) n FROM listing AS media WHERE doc_class IS NOT NULL GROUP BY k ORDER BY n DESC")
         /// Comma-joined name lists, grouped first so Swift only splits each distinct combination once.
         func split(_ col: String) throws -> [String: Int] {
             var out: [String: Int] = [:]
-            for (s, n) in try pairs("SELECT \(col) k, COUNT(*) n FROM media WHERE \(col) IS NOT NULL GROUP BY k") {
+            for (s, n) in try pairs("SELECT \(col) k, COUNT(*) n FROM listing AS media WHERE \(col) IS NOT NULL GROUP BY k") {
                 for name in s.split(separator: ",") { out[name.trimmingCharacters(in: .whitespaces).lowercased(), default: 0] += n }
             }
             return out
@@ -493,7 +547,7 @@ actor LibraryReader {
         l.people = ppl.sorted { ($0.value, sug[$0.key] ?? 0) > ($1.value, sug[$1.key] ?? 0) }.prefix(200).map { ($0.key, $0.value) }
         l.tags = try split("tags").sorted { $0.value > $1.value }.map { ($0.key, $0.value) }
         l.units = try db.query("""
-            SELECT unit, COUNT(*) n, SUM(size_bytes) b FROM media WHERE unit IS NOT NULL AND \(LibraryFilter.inPlace)
+            SELECT unit, COUNT(*) n, SUM(size_bytes) b FROM listing AS media WHERE unit IS NOT NULL AND \(LibraryFilter.inPlace)
             GROUP BY unit ORDER BY b DESC
             """).compactMap { r in (r["unit"] as? String).map { ($0, Int(r["n"] as? Int64 ?? 0), r["b"] as? Int64 ?? 0) } }
         l.persons = timed("  persons") { (try? db.persons()) ?? [] }
@@ -503,23 +557,24 @@ actor LibraryReader {
 
     // MARK: overview
 
-    func overview() -> OverviewData { timed("overview") { OverviewData.load(db) } }
+    func overview() -> OverviewData { timed("overview") { db.stoppingWhenCancelled { OverviewData.load(db) } } }
+
+    /// Which cameras took them (sampled; only asked for when Library details is open).
+    func cameras() -> (list: [(String, Int)], sampled: Bool) {
+        timed("cameras") { db.stoppingWhenCancelled { (try? db.cameraCounts(limit: 6)) ?? ([], false) } }
+    }
 
     func cleanupCards(_ facets: LibraryFacets, units: [(String, Int, Int64)]) -> [CleanupCard] {
-        timed("cleanup deck") { loadCleanupCards(facets, units: units) }
+        timed("cleanup deck") { db.stoppingWhenCancelled { loadCleanupCards(facets, units: units) } }
     }
 
     private func loadCleanupCards(_ facets: LibraryFacets, units: [(String, Int, Int64)]) -> [CleanupCard] {
         var cards: [CleanupCard] = []
-        /// Two steps: row ids first (answered from a covering index), then the few rows themselves.
+        /// A few examples of each kind, ones with something to see first.
         func samples(_ clause: String, _ args: [Any?] = []) -> [MediaItem] {
-            let ids = ((try? db.query("SELECT rowid id FROM media WHERE \(clause) AND \(LibraryFilter.inPlace) LIMIT 6", args)) ?? [])
-                .compactMap { $0["id"] as? Int64 }
-            guard !ids.isEmpty else { return [] }
-            return ((try? db.query("""
-                SELECT path, filename, kind, verdict, title, sha256, size_bytes, unit, missing, moved_to, sensitive, doc_class
-                FROM media WHERE rowid IN (\(ids.map(String.init).joined(separator: ",")))
-                """)) ?? []).map(MediaItem.init(row:))
+            ((try? list(Self.itemColumns, where: "\(clause) AND \(LibraryFilter.inPlace)", args,
+                        orderBy: "CASE kind WHEN 'photo' THEN 0 WHEN 'video' THEN 1 WHEN 'document' THEN 2 ELSE 3 END, size_bytes DESC", limit: 6)) ?? [])
+                .map(MediaItem.init(row:))
         }
         if let n = facets.counts[.safeToClear], n > 0 {
             let (c, a) = LibraryFilter.safeToClear.sql
@@ -561,7 +616,7 @@ actor LibraryReader {
         var seenRoots = Set<String>()
         func addRoot(_ path: String) { if seenRoots.insert(real(path)).inserted { roots.append(path) } }
         destinations.forEach(addRoot)
-        for r in (try? db.query("SELECT DISTINCT folder FROM main.media WHERE moved_to IS NOT NULL")) ?? [] {
+        for r in (try? db.query("SELECT DISTINCT folder FROM \(db.wholeListing) WHERE moved_to IS NOT NULL")) ?? [] {
             if let f = r["folder"] as? String { addRoot((f as NSString).deletingLastPathComponent) }
         }
         let fm = FileManager.default
@@ -586,6 +641,9 @@ actor LibraryReader {
 actor LibraryWriter {
     let db: Database
     init(url: URL = Keepwise.defaultDatabaseURL) throws { db = try Database(url: url) }
+
+    /// One time, for libraries made before the list index existed.
+    func buildListIndex() throws { try db.buildListIndex() }
 
     func undoChoice(_ change: DecisionChange) throws { try db.undoChoice(change) }
 
@@ -785,6 +843,7 @@ extension MediaItem {
             place: r["place"] as? String, keep: r["ai_keep"] as? Double, category: r["ai_category"] as? String,
             whatsapp: r["whatsapp"] as? Double ?? 0, screenshot: r["screenshot"] as? Double ?? 0,
             nearGroup: (r["near_dup_group"] as? Int64).map(Int.init), sha: r["sha256"] as? String ?? "")
+        exactCopy = dup
         isProtected = (r["protected"] as? Int64 ?? 0) != 0
         issues = (r["issues"] as? String ?? "").split(separator: ",").compactMap { IssueKind(rawValue: String($0)) }
         bestOfGroup = (r["best_of_group"] as? Int64).map { $0 != 0 }

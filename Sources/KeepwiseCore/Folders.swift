@@ -24,19 +24,22 @@ public struct FolderStat: Sendable, Equatable {
 public enum FolderScope {
     public static func fresh(_ alias: String) -> String {
         let m = alias + "."
+        // Only folders you reviewed can have anything new, so start from those.
         return """
-        \(m)missing IS NULL AND \(m)moved_to IS NULL AND
-        COALESCE(\(m)first_seen, CAST(strftime('%s',\(m)scanned_at) AS REAL)) >
+        \(m)folder IN (SELECT path FROM folder_reviews) AND \(m)missing IS NULL AND \(m)moved_to IS NULL AND
+        \(m)first_seen >
         (SELECT COALESCE(review_time, CAST(strftime('%s',reviewed_at) AS REAL))
          FROM folder_reviews WHERE path=\(m)folder)
         """
     }
 
     /// SQL condition for "this folder and everything under it" using indexable range bounds ('/' < '0' in ASCII).
+    /// One range over the index, then the exact test ("/Photos-old" sorts between "/Photos" and "/Photos/"): a plain
+    /// `= OR >=` makes SQLite look up every matching row in the table itself, which is many times slower.
     public static func condition(_ folder: String, column: String = "folder") -> (String, [Any?]) {
         let f = folder.hasSuffix("/") && folder.count > 1 ? String(folder.dropLast()) : folder
         if f == "/" { return ("(\(column) >= '/' AND \(column) < '0')", []) }
-        return ("(\(column) = ? OR (\(column) >= ? AND \(column) < ?))", [f, f + "/", f + "0"])
+        return ("(\(column) >= ? AND \(column) < ? AND (+\(column) = ? OR +\(column) >= ?))", [f, f + "0", f, f + "/"])
     }
 
     /// Same, with the folder written into the SQL (for a view, which can't take parameters).
@@ -45,7 +48,7 @@ public enum FolderScope {
         if f == "/" { return "(\(column) >= '/' AND \(column) < '0')" }
         func q(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "''") + "'" }
         let lo = q(f + "/"), hi = q(f + "0"), eq = q(f)
-        return "(\(column) = \(eq) OR (\(column) >= \(lo) AND \(column) < \(hi)))"
+        return "(\(column) >= \(eq) AND \(column) < \(hi) AND (+\(column) = \(eq) OR +\(column) >= \(lo)))"
     }
 
     /// The app's view: inside `folder` (nil = everywhere) and not inside any of `hiding`. Nil when nothing narrows it.
@@ -75,21 +78,20 @@ extension Database {
     }
 
     /// Per-folder counts for the folder tree (always active in-place files across the whole library).
-    public func folderStats(table: String = "main.media") throws -> [FolderStat] {
-        try query("""
-            SELECT m.folder AS path, COUNT(*) AS n, SUM(m.size_bytes) AS b,
-                   SUM(m.verdict IN ('review','junk','duplicate') AND m.user_verdict IS NULL) AS todo,
-                   SUM(CASE WHEN r.path IS NOT NULL
-                            AND COALESCE(m.first_seen, CAST(strftime('%s',m.scanned_at) AS REAL))
-                              > COALESCE(r.review_time, CAST(strftime('%s',r.reviewed_at) AS REAL))
-                       THEN 1 ELSE 0 END) AS fresh
-            FROM \(table) m LEFT JOIN main.folder_reviews r ON r.path = m.folder
-            WHERE m.folder IS NOT NULL AND (m.missing IS NULL OR m.missing = 0) AND m.moved_to IS NULL
-            GROUP BY m.folder ORDER BY m.folder
+    public func folderStats() throws -> [FolderStat] {
+        // New files only where you've reviewed the folder (usually a few folders, so this touches few rows).
+        let fresh = Dictionary(try query("""
+            SELECT media.folder AS path, COUNT(*) AS n FROM \(wholeListing.replacingOccurrences(of: "main.media", with: "main.media AS media")) WHERE \(FolderScope.fresh("media")) GROUP BY media.folder
+            """).compactMap { r in (r["path"] as? String).map { ($0, Int(r["n"] as? Int64 ?? 0)) } }, uniquingKeysWith: { a, _ in a })
+        return try query("""
+            SELECT folder AS path, COUNT(*) AS n, SUM(size_bytes) AS b,
+                   SUM(verdict IN ('review','junk','duplicate') AND user_verdict IS NULL) AS todo
+            FROM \(wholeListing) WHERE folder IS NOT NULL AND (missing IS NULL OR missing = 0) AND moved_to IS NULL
+            GROUP BY folder ORDER BY folder
             """).compactMap { r in
             guard let p = r["path"] as? String else { return nil }
             return FolderStat(path: p, files: Int(r["n"] as? Int64 ?? 0), bytes: r["b"] as? Int64 ?? 0,
-                              toDecide: Int(r["todo"] as? Int64 ?? 0), newSinceReview: Int(r["fresh"] as? Int64 ?? 0))
+                              toDecide: Int(r["todo"] as? Int64 ?? 0), newSinceReview: fresh[p] ?? 0)
         }
     }
 

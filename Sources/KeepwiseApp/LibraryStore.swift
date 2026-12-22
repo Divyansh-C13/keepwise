@@ -10,7 +10,7 @@ struct MediaItem: Identifiable, Hashable, Sendable {
     let filename: String
     let kind: MediaKind
     var verdict: Verdict?
-    let title: String?
+    var title: String?
     let date: Date?
     let place: String?
     let keep: Double?
@@ -19,6 +19,8 @@ struct MediaItem: Identifiable, Hashable, Sendable {
     let screenshot: Double
     let nearGroup: Int?
     let sha: String
+    /// Same bytes as another file that is the original.
+    var exactCopy = false
     var isProtected = false
     var issues: [IssueKind] = []
     var bestOfGroup: Bool?
@@ -105,7 +107,7 @@ enum LibraryFilter: Codable, Hashable, Sendable {
     static let inPlace = "+moved_to IS NULL AND +missing IS NULL"
     static let expiredSQL = "expires IS NOT NULL AND expires < strftime('%Y-%m-%dT%H:%M:%SZ','now') AND \(inPlace)"
     /// Big: over 100 MB, or the top 1% of files by size (at least 10 MB).
-    static let bigMin = "MIN(104857600, MAX(10485760, COALESCE((SELECT size_bytes FROM media ORDER BY size_bytes DESC LIMIT 1 OFFSET (SELECT COUNT(*)/100 FROM media)), 104857600)))"
+    static let bigMin = "MIN(104857600, MAX(10485760, COALESCE((SELECT size_bytes FROM listing ORDER BY size_bytes DESC LIMIT 1 OFFSET (SELECT COUNT(*)/100 FROM listing)), 104857600)))"
 
     var sql: (String, [Any?]) {
         switch self {
@@ -237,8 +239,10 @@ final class LibraryStore {
     /// `reader` / `writer`, which have their own connections and never block this thread.
     let db: Database
     let reader: LibraryReader
-    /// A second read connection for small panels (Activity, usage, logs) so they never wait behind the big
-    /// counts and lists on `reader`. It has no folder scope.
+    /// Counts, sidebar lists and Home, on their own connection: a slow count never holds up the grid you're looking at.
+    let counter: LibraryReader
+    /// A read connection for small panels (Activity, usage, logs) so they never wait behind a big
+    /// list. It has no folder scope.
     let side: LibraryReader
     let writer: LibraryWriter
     var config = AppConfig.load()
@@ -508,7 +512,7 @@ final class LibraryStore {
         refreshDrivesTask?.cancel()
         refreshDrivesTask = Task { [weak self] in
             guard let self else { return }
-            let volInfo = await self.reader.volumeStatus()
+            let volInfo = await self.counter.volumeStatus()
             let mounted = await Task.detached(priority: .utility) { DriveRecovery.mounted() }.value
             guard !Task.isCancelled else { return }
             self.knownVolumes = volInfo.all
@@ -641,6 +645,8 @@ final class LibraryStore {
         let gen = scopeGeneration
         scopeTask?.cancel()
         reloadTask?.cancel()
+        // Counts for the old folder are no use now: stop them and start again for the new one.
+        if countsTask != nil { countsAgain = true; countsTask?.cancel() }
         selection = []; anchor = nil; lastQuery = nil; loading = true; reviewPath = nil
         batchingFilter = true
         if refinements != SearchFilters() { refinements = SearchFilters() }
@@ -722,7 +728,7 @@ final class LibraryStore {
     private(set) var revision = 0
 
     init() {
-        let opened: (Database, LibraryReader, LibraryReader, LibraryWriter)
+        let opened: (Database, LibraryReader, LibraryReader, LibraryReader, LibraryWriter)
         let target = Keepwise.defaultDatabaseURL
         let key = "restoreOnLaunch." + target.path
         var startupNotice: String?
@@ -740,7 +746,7 @@ final class LibraryStore {
         }
         while true {
             do {
-                opened = (try Database(), try LibraryReader(), try LibraryReader(), try LibraryWriter())
+                opened = (try Database(), try LibraryReader(), try LibraryReader(), try LibraryReader(), try LibraryWriter())
                 break
             } catch {
                 // A lock, unavailable disk or cache error is not evidence of corruption.
@@ -758,7 +764,8 @@ final class LibraryStore {
                 }
             }
         }
-        (db, reader, side, writer) = opened
+        (db, reader, counter, side, writer) = opened
+        preparingLibrary = (try? !db.hasListIndex()) ?? false
         if let startupNotice { toast = Toast(text: startupNotice) }
         if let startupError { lastError = startupError }
         if let data = UserDefaults.standard.data(forKey: searchesKey) {
@@ -804,6 +811,7 @@ final class LibraryStore {
         Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { guard let self else { return }; Task { await self.writer.syncJournals() } }
         }
+        if preparingLibrary { prepareLibrary() }
         refreshAddedFolders()
         // A folder renamed in Finder while Keepwise was away: look when the app comes back to the front.
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -822,6 +830,19 @@ final class LibraryStore {
     }
 
     // MARK: loading
+
+    /// True while a library from an older version gets its list index (once, up to a minute on a slow disk).
+    private(set) var preparingLibrary = false
+
+    private func prepareLibrary() {
+        Task {
+            // If it can't be built now (busy or full disk), everything still works, only slower; the next launch tries again.
+            do { try await writer.buildListIndex() } catch { NSLog("Keepwise: list index not built: \(error)") }
+            for r in [reader, counter, side] { try? await r.useListIndex() }
+            preparingLibrary = false
+            reload()
+        }
+    }
 
     private var seenVersion: Int64 = -1
     private var lastCountsAt = Date.distantPast
@@ -966,6 +987,9 @@ final class LibraryStore {
 
     private var countsTask: Task<Void, Never>?
     private var countsAgain = false
+    /// What the counts on screen were made from. (The day matters too: documents expire.)
+    private struct CountsKey: Equatable { let version: Int64; let folder: String?; let hidden: [String]; let day: Date }
+    private var countsShown: CountsKey?
     private var countsDebounceTask: Task<Void, Never>?
 
     /// Coalesces rapid single-file verdict count refreshes so triaging quickly doesn't trigger a query storm.
@@ -980,12 +1004,18 @@ final class LibraryStore {
 
     func refreshCounts() {
         countsDebounceTask?.cancel()
+        guard !preparingLibrary else { return }   // runs as soon as the index is ready
         if countsTask != nil { countsAgain = true; return }
         lastCountsAt = Date()
+        let folder = scopeFolder, hidden = folderSelection.hiddenFolders(offline: offlineDrives, within: scopeFolder)
         countsTask = Task {
             do {
-                let f = try await reader.facets()
-                let l = try await reader.lists()
+                try await counter.setScope(folder, hiding: hidden)
+                // Only clicked to another list? Then nothing was written and every count still stands.
+                let now = CountsKey(version: await counter.dataVersion(), folder: folder, hidden: hidden, day: Calendar.current.startOfDay(for: Date()))
+                guard now != countsShown else { countsTask = nil; return }
+                // Each part shows as soon as it's ready: counts, then the folder tree, then the longer lists.
+                let f = try await counter.facets()
                 facets = f
                 counts = f.counts
                 sizes = f.bytes
@@ -993,16 +1023,19 @@ final class LibraryStore {
                 kindCounts = f.kinds
                 issueCounts = f.issues
                 freedBytes = f.freedBytes
+                let volInfo = await counter.volumeStatus()
+                knownVolumes = volInfo.all
+                (folderStats, folderReviews) = try await counter.folderState()
+                let l = try await counter.lists()
                 categories = l.categories; places = l.places; folders = l.folders
                 people = l.people; suggestedCounts = l.suggested; tags = l.tags
                 persons = l.persons; edges = l.edges
                 units = l.units; docClasses = l.docClasses
-                let volInfo = await reader.volumeStatus()
-                knownVolumes = volInfo.all
-                (folderStats, folderReviews) = try await reader.folderState()
                 facetsVersion += 1
                 let statsVolumes = Set(folderStats.compactMap { DriveRecovery.volume($0.path) })
+                countsShown = now
                 applyOfflineDrives(known: volInfo.all.union(statsVolumes))
+            } catch is CancellationError {
             } catch { lastError = "\(error)" }
             countsTask = nil
             if countsAgain { countsAgain = false; refreshCounts() }

@@ -39,9 +39,11 @@ struct Page {
     }
 
     func records(_ db: Database, _ clause: String, _ args: [Any?], order: String = "path") throws -> (Int, [MediaRecord]) {
-        let count = Int(try db.query("SELECT COUNT(*) n FROM media WHERE \(clause)", args).first?["n"] as? Int64 ?? 0)
+        // Count and order from the list index; then read just this page's records.
+        let count = Int(try db.query("SELECT COUNT(*) n FROM listing AS media WHERE \(clause)", args).first?["n"] as? Int64 ?? 0)
         try Task.checkCancellation()
-        let rows = try db.query("SELECT record FROM media WHERE \(clause) ORDER BY \(order) LIMIT ? OFFSET ?", args + [limit, offset])
+        let ids = try db.query("SELECT rowid AS id FROM listing AS media WHERE \(clause) ORDER BY \(order) LIMIT ? OFFSET ?", args + [limit, offset])
+        let rows = try ids.flatMap { try db.query("SELECT record FROM main.media WHERE rowid=?", [$0["id"]]) }
         return (count, try rows.map { row in
             guard let text = row["record"] as? String else { throw DBError.sqlite("Missing library record") }
             return try Database.decoder.decode(MediaRecord.self, from: Data(text.utf8))
@@ -59,7 +61,7 @@ func inspect(_ name: String, _ a: Object, db: Database) throws -> Object {
             SELECT COUNT(*) AS in_place, COUNT(user_verdict) AS decided,
               COUNT(CASE WHEN \(FolderScope.fresh("media")) THEN 1 END) AS new_since_review,
               COUNT(CASE WHEN verdict IS NULL THEN 1 END) AS no_suggestion
-            FROM media WHERE \(scope) AND \(ScoreSQL.live)
+            FROM listing AS media WHERE \(scope) AND \(ScoreSQL.live)
             """, args).first ?? [:]
         let (count, next) = try page.records(db, "\(scope) AND \(ScoreSQL.live) AND \(pending)", args,
                                              order: "priority IS NULL, priority DESC, path")
@@ -121,7 +123,7 @@ func inspect(_ name: String, _ a: Object, db: Database) throws -> Object {
         }
         let (count, records) = try page.records(db, "missing=1 OR moved_to IS NOT NULL", [])
         let mounted = DriveRecovery.mounted()
-        let volumes = try db.query("SELECT DISTINCT folder FROM media WHERE folder LIKE '/Volumes/%'").compactMap {
+        let volumes = try db.query("SELECT DISTINCT folder FROM listing WHERE folder LIKE '/Volumes/%'").compactMap {
             ($0["folder"] as? String).flatMap(DriveRecovery.volume)
         }
         return page.result(count, ["results": records.map(compact), "disconnected_volumes": Set(volumes).subtracting(mounted).sorted()])

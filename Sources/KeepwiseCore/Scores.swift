@@ -424,12 +424,10 @@ public enum Scores {
 
     // MARK: indexes
 
-    /// Covering indexes for ScoreContext and the ranking commands. Idempotent and cheap after the first run.
-    /// (Columns added by ALTER TABLE sit after the big `record` JSON, so reading them without an index walks overflow pages.)
+    /// Small indexes for ScoreContext and the ranking commands (the grouped passes use `listing`). Idempotent and
+    /// cheap after the first run.
     public static func ensureIndexes(db: Database) {
         try? db.exec("""
-        CREATE INDEX IF NOT EXISTS media_scores ON media(folder, verdict, doc_class, ai_category, mtime, missing, moved_to,
-            priority, keep_p, size_bytes, user_verdict, protected, sensitive, whatsapp, screenshot, camera_original);
         CREATE INDEX IF NOT EXISTS media_place_date ON media(best_date, place) WHERE place IS NOT NULL;
         CREATE INDEX IF NOT EXISTS media_clear ON media(verdict, keep_p, protected, sensitive, missing, moved_to, size_bytes, issues);
         CREATE INDEX IF NOT EXISTS media_keep ON media(keep_p);
@@ -456,11 +454,11 @@ public enum ScoreSQL {
     public static let heat = """
         SELECT folder, SUM(CASE CAST((? - mtime) / 604800 AS INTEGER) \(
             (0..<26).map { "WHEN \($0) THEN \(String(format: "%.4f", locale: Locale(identifier: "en_US_POSIX"), exp(-M_LN2 * (Double($0) * 7 + 3.5) / 30)))" }.joined(separator: " "))
-            ELSE 0 END) x FROM media
+            ELSE 0 END) x FROM listing
         WHERE mtime > ? AND folder IS NOT NULL GROUP BY folder
         """
     public static let groups = """
-        SELECT folder, COALESCE(verdict, '') v, COALESCE(doc_class, ai_category, '') k, COUNT(*) n FROM media
+        SELECT folder, COALESCE(verdict, '') v, COALESCE(doc_class, ai_category, '') k, COUNT(*) n FROM listing
         WHERE \(live) GROUP BY folder, v, k
         """
     /// Photos of the last 12 months by city (reads records, but only recent ones with a place, via the date index).
@@ -479,7 +477,7 @@ public enum ScoreSQL {
     }
     public static let queue = """
         SELECT folder, COALESCE(verdict, '') v, COALESCE(doc_class, ai_category, '') k, COUNT(*) n,
-               SUM(size_bytes) b, SUM(priority) p, AVG(keep_p) kp FROM media
+               SUM(size_bytes) b, SUM(priority) p, AVG(keep_p) kp FROM listing
         WHERE priority > 0 AND \(live) GROUP BY folder, v, k ORDER BY p DESC LIMIT ?
         """
     public static let queueExamples = """
@@ -488,15 +486,15 @@ public enum ScoreSQL {
         ORDER BY priority DESC LIMIT ?
         """
     public static let safeToClear = """
-        SELECT path, issues, size_bytes FROM media
+        SELECT path, issues, size_bytes FROM listing
         WHERE verdict = 'junk' AND keep_p < ? AND protected IS NULL AND sensitive IS NULL AND \(live)
         """
     public static let expiring = """
-        SELECT path, filename, doc_class, expires, size_bytes, verdict FROM media
+        SELECT path, filename, doc_class, expires, size_bytes, verdict FROM listing
         WHERE expires IS NOT NULL AND expires < ? AND \(live) ORDER BY expires
         """
     public static let bytesByVerdict = """
-        SELECT COALESCE(verdict, 'not yet') v, COUNT(*) n, SUM(size_bytes) b FROM media WHERE \(live) GROUP BY v ORDER BY b DESC
+        SELECT COALESCE(verdict, 'not yet') v, COUNT(*) n, SUM(size_bytes) b FROM listing WHERE \(live) GROUP BY v ORDER BY b DESC
         """
 
     public static var all: [(String, String)] {
