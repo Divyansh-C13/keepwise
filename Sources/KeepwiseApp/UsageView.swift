@@ -76,7 +76,8 @@ struct UsageView: View {
             Text("AI Usage").font(Theme.caption(26, weight: .bold))
             Text(store.config.localOnly ? "Local Only is on: nothing is being sent to cloud AI."
                  : store.config.aiProvider == .claude ? "Using \(store.config.claudeModel.friendlyModel)."
-                 : store.config.accounts.contains(where: \.enabled) ? "Using Gemini, on its free daily allowance." : "Cloud AI is optional and not set up.")
+                 : store.config.accounts.contains(where: \.enabled) ? "Using Gemini, on its free daily allowance."
+                 : store.config.cloudAISetUp ? "Gemini is chosen in Settings, but it has no working key." : "Cloud AI is optional and not set up.")
                 .font(.system(size: Theme.sz(12.5))).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
