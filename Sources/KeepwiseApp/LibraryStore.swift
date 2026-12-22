@@ -1287,13 +1287,14 @@ final class LibraryStore {
             latestUndoToken = t
             latestUndoName = actionName
             token = t
-            um.registerUndo(withTarget: self) { store in
-                MainActor.assumeIsolated {
-                    if store.latestUndoToken == t { store.latestUndoToken = nil }
-                    store.restoreVerdicts(old)
+            um.step(actionName) {
+                um.registerUndo(withTarget: self) { store in
+                    MainActor.assumeIsolated {
+                        if store.latestUndoToken == t { store.latestUndoToken = nil }
+                        store.restoreVerdicts(old)
+                    }
                 }
             }
-            um.setActionName(actionName)
         }
         let label = count == 1 ? "Saved 1 review choice" : "Saved \(count.formatted()) review choices"
         showToast(label, action: "Undo") { [weak self] in
@@ -1304,7 +1305,7 @@ final class LibraryStore {
     /// Bulk edits above this size run as a job with progress.
     static let bulkJobThreshold = 2_000
 
-    private func confirmKeepOverride(keptCount: Int, totalCount: Int) -> Bool {
+    private func confirmKeepOverride(keptCount: Int, totalCount: Int) async -> Bool {
         let alert = NSAlert()
         alert.alertStyle = .warning
         if totalCount == 1 {
@@ -1319,7 +1320,7 @@ final class LibraryStore {
         alert.addButton(withTitle: "Leave as Keep")
         alert.addButton(withTitle: "Mark for Cleanup")
         alert.buttons.last?.hasDestructiveAction = true
-        return alert.runModal() == .alertSecondButtonReturn
+        return await alert.answer() == .alertSecondButtonReturn
     }
 
     @discardableResult
@@ -1328,14 +1329,17 @@ final class LibraryStore {
         guard !list.isEmpty else { return nil }
         if v == .junk {
             if list.count == 1, let rec = selectedRecord, rec.path == list[0] {
-                if rec.userVerdict == .keep, !confirmKeepOverride(keptCount: 1, totalCount: 1) {
-                    return nil
+                if rec.userVerdict == .keep {
+                    return Task {
+                        guard await confirmKeepOverride(keptCount: 1, totalCount: 1) else { return }
+                        await performSetVerdict(v, for: list, undo: undo, quiet: quiet)?.value
+                    }
                 }
             } else {
                 return Task {
                     let kept = await reader.manuallyKeptPaths(in: list)
-                    if !kept.isEmpty, !confirmKeepOverride(keptCount: kept.count, totalCount: list.count) {
-                        return
+                    if !kept.isEmpty {
+                        guard await confirmKeepOverride(keptCount: kept.count, totalCount: list.count) else { return }
                     }
                     await performSetVerdict(v, for: list, undo: undo, quiet: quiet)?.value
                 }
@@ -1403,14 +1407,15 @@ final class LibraryStore {
         let token = UUID()
         latestUndoToken = token
         latestUndoName = name
-        manager.registerUndo(withTarget: self) { store in
-            MainActor.assumeIsolated {
-                if store.latestUndoToken == token { store.latestUndoToken = nil }
-                store.registerUndo(restoring: new, redo: old, name: name, manager: manager)
-                store.restoreVerdicts(old)
+        manager.step(name) {
+            manager.registerUndo(withTarget: self) { store in
+                MainActor.assumeIsolated {
+                    if store.latestUndoToken == token { store.latestUndoToken = nil }
+                    store.registerUndo(restoring: new, redo: old, name: name, manager: manager)
+                    store.restoreVerdicts(old)
+                }
             }
         }
-        manager.setActionName(name)
         return token
     }
 

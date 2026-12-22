@@ -54,6 +54,19 @@ func polishChecks() async throws {
     try await cleanupFolderChecks()
     try await addedFolderChecks()
     try wholeGroupMoveChecks()
+    undoStepChecks()
+}
+
+/// Two choices made without a mouse or key event between them are still two Undo steps.
+private func undoStepChecks() {
+    final class Log { var undone: [String] = [] }
+    let log = Log(), manager = UndoManager()
+    for name in ["Clear Choice", "Mark as Keep"] {
+        manager.step(name) { manager.registerUndo(withTarget: log) { $0.undone.append(name) } }
+    }
+    check(manager.groupsByEvent && manager.undoActionName == "Mark as Keep")
+    manager.undo()
+    check(log.undone == ["Mark as Keep"] && manager.canUndo && manager.undoActionName == "Clear Choice")
 }
 
 /// Moving a whole list leaves what Keepwise suggests keeping; picking that file by hand still moves it.
