@@ -112,7 +112,7 @@ struct RecordDetail: View {
                     }
                     verdictBlock
                     if let by = record.protectedBy, !by.isEmpty { protectionBanner(by) }
-                    if record.effectiveVerdict != nil, let s = record.scores {
+                    if record.userVerdict == nil, record.effectiveVerdict != nil, let s = record.scores {
                         DisclosureGroup("Why this suggestion?") { WhyBlock(scores: s) }
                     }
                     paperwork
@@ -247,12 +247,17 @@ struct RecordDetail: View {
 
     private var verdictBlock: some View {
         VStack(alignment: .leading, spacing: 8) {
-            FlowLayout(spacing: 8) {
-                if let v = record.effectiveVerdict { VerdictPill(verdict: v) }
-                Text(record.reviewSource)
-                    .font(.system(size: Theme.sz(12), weight: .medium))
-                    .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                // The lit button below says which one it is; a copy has no button of its own.
+                if record.effectiveVerdict == .duplicate { VerdictPill(verdict: .duplicate) }
+                Text(record.reviewSource).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                if record.userVerdict != nil {
+                    Button("Clear") { store.setVerdict(nil, for: [record.path]) }.buttonStyle(.link)
+                        .help("Take back your choice")
+                }
             }
+            .font(.system(size: Theme.sz(12), weight: .medium))
             VerdictControl(current: record.effectiveVerdict) { v in
                 store.setVerdict(v == record.userVerdict ? nil : v, for: [record.path])
             }
@@ -266,13 +271,7 @@ struct RecordDetail: View {
                         .buttonStyle(.link).help(dup)
                     }
                 } else if let u = record.userVerdict {
-                    FlowLayout(spacing: 6) {
-                        Text("You marked this \(u.displayName.lowercased()).")
-                        if let aiVerdict = record.ai?.verdict, aiVerdict != u {
-                            Text("AI suggested \(aiVerdict.displayName.lowercased()).").foregroundStyle(.tertiary)
-                        }
-                        Button("Undo") { store.setVerdict(nil, for: [record.path]) }.buttonStyle(.link)
-                    }
+                    if let aiVerdict = record.ai?.verdict, aiVerdict != u { Text("AI suggested \(aiVerdict.displayName).") }
                 } else if let why = record.verdictExplanation {
                     Text(why)
                 }
@@ -864,7 +863,7 @@ struct TagsSection: View {
                 }
                 ForEach(quick, id: \.self) { t in
                     Button { store.setTag(t, on: true, for: [record.path]) } label: { Label(t, systemImage: "plus") }
-                        .buttonStyle(.bordered).controlSize(.small)
+                        .scaledButton(11.5).controlSize(.small)
                         .help("Tag #\(t). Protected tags stop Keepwise marking it for cleanup or moving it without asking.")
                 }
             }
