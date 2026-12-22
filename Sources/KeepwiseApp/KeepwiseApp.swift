@@ -60,6 +60,8 @@ struct KeepwiseApp: App {
             CommandGroup(after: .textEditing) {
                 Button("Find…") { NotificationCenter.default.post(name: .findFiles, object: nil) }
                     .keyboardShortcut("f").disabled(store.isNew || store.reviewOpen)
+                Button("Save as a Search…") { NotificationCenter.default.post(name: .saveSearch, object: nil) }
+                    .disabled(store.filter == .overview || store.filter == .peopleMap || store.reviewOpen)
             }
             CommandGroup(after: .sidebar) {
                 Button("Show or Hide Details Panel") { NotificationCenter.default.post(name: .toggleInspector, object: nil) }
@@ -149,6 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 extension Notification.Name {
     static let openFolders = Notification.Name("Keepwise.openFolders")
     static let findFiles = Notification.Name("Keepwise.findFiles")
+    static let saveSearch = Notification.Name("Keepwise.saveSearch")
     static let openAISettings = Notification.Name("Keepwise.openAISettings")
     static let practiceReview = Notification.Name("Keepwise.practiceReview")
     static let shortcutGuide = Notification.Name("Keepwise.shortcutGuide")

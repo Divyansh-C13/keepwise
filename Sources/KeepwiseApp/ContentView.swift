@@ -210,6 +210,11 @@ struct ContentView: View {
         }
     }
 
+    private func nameSearch() {
+        savedName = store.search.isEmpty ? store.filter.title : store.search
+        namingSearch = true
+    }
+
     var body: some View {
         workspace
         .alert("Save this search", isPresented: $namingSearch) {
@@ -219,6 +224,7 @@ struct ContentView: View {
                 .disabled(savedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         } message: { Text("Saves the search, filters and order. Open it in any visible folder.") }
         .sheet(isPresented: $showingPractice) { PracticeReview().environment(store).textSizeRoot() }
+        .onReceive(NotificationCenter.default.publisher(for: .saveSearch)) { _ in nameSearch() }
         .onReceive(NotificationCenter.default.publisher(for: .practiceReview)) { _ in showingPractice = true }
         .sheet(item: Bindable(store).comparison) { request in
             ComparisonView(request: request).environment(store).textSizeRoot()
@@ -343,10 +349,7 @@ struct ContentView: View {
                 Button("Refresh Suggestions") { store.recheck(matchFaces: true) }
                     .help("Work out copies, similar shots, problems and people again, on this Mac")
                 Divider()
-                Button("Save as a Search…") {
-                    savedName = store.search.isEmpty ? store.filter.title : store.search
-                    namingSearch = true
-                }.disabled(isPage)
+                Button("Save as a Search…") { nameSearch() }.disabled(isPage)
                 Menu("Export") {
                     Button("This List to a Folder…") { exportCurrentListToFolder() }
                         .disabled(isPage || store.items.isEmpty || jobs.running)
