@@ -106,9 +106,9 @@ case "dupes":
 case "stats":
     do {
         func n(_ sql: String) throws -> Int { (try db.query(sql).first?.values.first as? Int64).map(Int.init) ?? 0 }
-        let total = try n("SELECT COUNT(*) FROM media")
+        let total = try n("SELECT COUNT(*) FROM listing")
         print("files                     \(total)")
-        for r in try db.query("SELECT kind, COUNT(*) c FROM media GROUP BY kind ORDER BY c DESC") {
+        for r in try db.query("SELECT kind, COUNT(*) c FROM listing GROUP BY kind ORDER BY c DESC") {
             let k = (r["kind"] as? String).flatMap(MediaKind.init(rawValue:))
             let c = r["c"] as? Int64 ?? 0
             print("  " + (k?.title ?? "?").padding(toLength: 24, withPad: " ", startingAt: 0) + "\(c)")
@@ -117,25 +117,25 @@ case "stats":
         Scores.ensureIndexes(db: db)
         var bytes: [String: Int64] = [:]
         for r in try db.query(ScoreSQL.bytesByVerdict) { bytes[r["v"] as? String ?? "?"] = r["b"] as? Int64 ?? 0 }
-        for r in try db.query("SELECT COALESCE(verdict, CASE WHEN exact_dup_of IS NOT NULL THEN 'duplicate' ELSE 'not yet' END) v, COUNT(*) c FROM media GROUP BY v ORDER BY c DESC") {
+        for r in try db.query("SELECT COALESCE(verdict, CASE WHEN exact_dup_of IS NOT NULL THEN 'duplicate' ELSE 'not yet' END) v, COUNT(*) c FROM listing GROUP BY v ORDER BY c DESC") {
             let v = r["v"] as? String ?? "?"
             let c = r["c"] as? Int64 ?? 0
             print("  " + v.padding(toLength: 24, withPad: " ", startingAt: 0) + "\(c)".padding(toLength: 9, withPad: " ", startingAt: 0)
                   + (bytes[v].map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? ""))
         }
         print("")
-        print("camera originals          \(try n("SELECT COUNT(*) FROM media WHERE camera_original=1"))")
-        print("WhatsApp (score ≥ 0.5)    \(try n("SELECT COUNT(*) FROM media WHERE whatsapp>=0.5"))")
-        print("screenshots (≥ 0.5)       \(try n("SELECT COUNT(*) FROM media WHERE screenshot>=0.5"))")
+        print("camera originals          \(try n("SELECT COUNT(*) FROM listing WHERE camera_original=1"))")
+        print("WhatsApp (score ≥ 0.5)    \(try n("SELECT COUNT(*) FROM listing WHERE whatsapp>=0.5"))")
+        print("screenshots (≥ 0.5)       \(try n("SELECT COUNT(*) FROM listing WHERE screenshot>=0.5"))")
         print("Apple 'utility' images    \(try n("SELECT COUNT(*) FROM media WHERE utility=1"))")
         print("documents (likely)        \(try n("SELECT COUNT(*) FROM media WHERE document_likely=1"))")
-        print("with faces                \(try n("SELECT COUNT(*) FROM media WHERE faces>0"))")
-        print("with GPS                  \(try n("SELECT COUNT(*) FROM media WHERE lat IS NOT NULL"))")
-        print("with place name           \(try n("SELECT COUNT(*) FROM media WHERE place IS NOT NULL"))")
-        print("exact duplicates          \(try n("SELECT COUNT(*) FROM media WHERE exact_dup_of IS NOT NULL"))")
-        print("in near-duplicate groups  \(try n("SELECT COUNT(*) FROM media WHERE near_dup_group IS NOT NULL"))")
+        print("with faces                \(try n("SELECT COUNT(*) FROM listing WHERE faces>0"))")
+        print("with GPS                  \(try n("SELECT COUNT(*) FROM listing WHERE lat IS NOT NULL"))")
+        print("with place name           \(try n("SELECT COUNT(*) FROM listing WHERE place IS NOT NULL"))")
+        print("exact duplicates          \(try n("SELECT COUNT(*) FROM listing WHERE exact_dup_of IS NOT NULL"))")
+        print("in near-duplicate groups  \(try n("SELECT COUNT(*) FROM listing WHERE near_dup_group IS NOT NULL"))")
         print("\ntop places:")
-        for r in try db.query("SELECT place, COUNT(*) c FROM media WHERE place IS NOT NULL GROUP BY place ORDER BY c DESC LIMIT 10") {
+        for r in try db.query("SELECT place, COUNT(*) c FROM listing WHERE place IS NOT NULL GROUP BY place ORDER BY c DESC LIMIT 10") {
             let c = r["c"] as? Int64 ?? 0
             let place = r["place"] as? String ?? "(unknown)"
             print("  \(c)  \(place)")
@@ -385,7 +385,7 @@ case "folder":
             var kept = 0
             if keepRest {
                 let (c, cArgs) = FolderScope.condition(path)
-                let paths = try db.query("SELECT path FROM media WHERE \(c) AND verdict='review' AND user_verdict IS NULL AND moved_to IS NULL AND missing IS NULL", cArgs)
+                let paths = try db.query("SELECT path FROM listing WHERE \(c) AND verdict='review' AND user_verdict IS NULL AND moved_to IS NULL AND missing IS NULL", cArgs)
                     .compactMap { $0["path"] as? String }
                 for p in paths { _ = try Learning.setVerdict(db: db, path: p, verdict: .keep) }
                 kept = paths.count

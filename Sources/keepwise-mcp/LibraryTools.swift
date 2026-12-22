@@ -85,26 +85,28 @@ func call(_ name: String, _ a: Object, progress: RequestProgress) async throws -
     case "library_stats":
         func n(_ sql: String) throws -> Int { Int(try db.query(sql).first?.values.first as? Int64 ?? 0) }
         func group(_ sql: String) throws -> [[String: Any]] { try db.query(sql) }
+        let cameras = try db.cameraCounts(limit: 15)
         return json([
-            "total": try n("SELECT COUNT(*) FROM media"),
-            "photos": try n("SELECT COUNT(*) FROM media WHERE kind='photo'"),
-            "videos": try n("SELECT COUNT(*) FROM media WHERE kind='video'"),
-            "kinds": try group("SELECT kind, COUNT(*) n FROM media GROUP BY kind ORDER BY n DESC"),
-            "analysed": try n("SELECT COUNT(*) FROM media WHERE analyzed_at IS NOT NULL"),
-            "not_analysed": try n("SELECT COUNT(*) FROM media WHERE analyzed_at IS NULL AND exact_dup_of IS NULL AND (sensitive IS NULL OR sensitive=0) AND (missing IS NULL OR missing=0) AND moved_to IS NULL"),
-            "missing": try n("SELECT COUNT(*) FROM media WHERE missing=1"),
-            "moved_by_keepwise": try n("SELECT COUNT(*) FROM media WHERE moved_to IS NOT NULL"),
-            "sensitive": try n("SELECT COUNT(*) FROM media WHERE sensitive=1"),
-            "verdicts": try group("SELECT COALESCE(verdict, CASE WHEN exact_dup_of IS NOT NULL THEN 'duplicate' ELSE 'none' END) v, COUNT(*) n FROM media GROUP BY v"),
-            "whatsapp": try n("SELECT COUNT(*) FROM media WHERE whatsapp>=0.5"),
-            "screenshots": try n("SELECT COUNT(*) FROM media WHERE screenshot>=0.5 OR ai_category='screenshot_screen'"),
-            "with_gps": try n("SELECT COUNT(*) FROM media WHERE lat IS NOT NULL"),
-            "exact_duplicates": try n("SELECT COUNT(*) FROM media WHERE exact_dup_of IS NOT NULL"),
-            "near_duplicate_files": try n("SELECT COUNT(*) FROM media WHERE near_dup_group IS NOT NULL"),
-            "categories": try group("SELECT ai_category c, COUNT(*) n FROM media WHERE ai_category IS NOT NULL GROUP BY c ORDER BY n DESC"),
-            "top_places": try group("SELECT place, COUNT(*) n FROM media WHERE place IS NOT NULL GROUP BY place ORDER BY n DESC LIMIT 15"),
-            "cameras": try group("SELECT json_extract(record,'$.camera.model') model, COUNT(*) n FROM media GROUP BY model ORDER BY n DESC LIMIT 15"),
-            "folders": try group("SELECT folder, COUNT(*) n FROM media GROUP BY folder ORDER BY n DESC LIMIT 30"),
+            "total": try n("SELECT COUNT(*) FROM listing"),
+            "photos": try n("SELECT COUNT(*) FROM listing WHERE kind='photo'"),
+            "videos": try n("SELECT COUNT(*) FROM listing WHERE kind='video'"),
+            "kinds": try group("SELECT kind, COUNT(*) n FROM listing GROUP BY kind ORDER BY n DESC"),
+            "analysed": try n("SELECT COUNT(*) FROM listing WHERE analyzed_at IS NOT NULL"),
+            "not_analysed": try n("SELECT COUNT(*) FROM listing WHERE analyzed_at IS NULL AND exact_dup_of IS NULL AND (sensitive IS NULL OR sensitive=0) AND (missing IS NULL OR missing=0) AND moved_to IS NULL"),
+            "missing": try n("SELECT COUNT(*) FROM listing WHERE missing=1"),
+            "moved_by_keepwise": try n("SELECT COUNT(*) FROM listing WHERE moved_to IS NOT NULL"),
+            "sensitive": try n("SELECT COUNT(*) FROM listing WHERE sensitive=1"),
+            "verdicts": try group("SELECT COALESCE(verdict, CASE WHEN exact_dup_of IS NOT NULL THEN 'duplicate' ELSE 'none' END) v, COUNT(*) n FROM listing GROUP BY v"),
+            "whatsapp": try n("SELECT COUNT(*) FROM listing WHERE whatsapp>=0.5"),
+            "screenshots": try n("SELECT COUNT(*) FROM listing WHERE screenshot>=0.5 OR ai_category='screenshot_screen'"),
+            "with_gps": try n("SELECT COUNT(*) FROM listing WHERE lat IS NOT NULL"),
+            "exact_duplicates": try n("SELECT COUNT(*) FROM listing WHERE exact_dup_of IS NOT NULL"),
+            "near_duplicate_files": try n("SELECT COUNT(*) FROM listing WHERE near_dup_group IS NOT NULL"),
+            "categories": try group("SELECT ai_category c, COUNT(*) n FROM listing WHERE ai_category IS NOT NULL GROUP BY c ORDER BY n DESC"),
+            "top_places": try group("SELECT place, COUNT(*) n FROM listing WHERE place IS NOT NULL GROUP BY place ORDER BY n DESC LIMIT 15"),
+            "cameras": cameras.list.map { ["model": $0.0, "n": $0.1] as [String: Any] },
+            "cameras_estimated": cameras.sampled,
+            "folders": try group("SELECT folder, COUNT(*) n FROM listing GROUP BY folder ORDER BY n DESC LIMIT 30"),
             "database": db.url.path,
         ])
 
@@ -279,8 +281,8 @@ func call(_ name: String, _ a: Object, progress: RequestProgress) async throws -
         var out: [[String: Any]] = []
         for k in IssueKind.allCases {
             try Task.checkCancellation()
-            let rows = try db.query("SELECT path FROM media WHERE (','||issues||',') LIKE ? LIMIT 3", ["%,\(k.rawValue),%"])
-            let n = Int(try db.query("SELECT COUNT(*) n FROM media WHERE (','||issues||',') LIKE ?", ["%,\(k.rawValue),%"]).first?["n"] as? Int64 ?? 0)
+            let rows = try db.query("SELECT path FROM listing WHERE (','||issues||',') LIKE ? LIMIT 3", ["%,\(k.rawValue),%"])
+            let n = Int(try db.query("SELECT COUNT(*) n FROM listing WHERE (','||issues||',') LIKE ?", ["%,\(k.rawValue),%"]).first?["n"] as? Int64 ?? 0)
             if n > 0 { out.append(["issue": k.rawValue, "title": k.title, "count": n, "sample": rows.compactMap { $0["path"] as? String }]) }
         }
         return page.result(out.count, ["issues": Array(out.dropFirst(page.offset).prefix(page.limit))])
@@ -338,7 +340,7 @@ func call(_ name: String, _ a: Object, progress: RequestProgress) async throws -
         var kept = 0
         if a["keep_rest"] as? Bool == true {
             let (c, args) = FolderScope.condition(f)
-            let paths = try db.query("SELECT path FROM media WHERE \(c) AND verdict='review' AND user_verdict IS NULL AND moved_to IS NULL AND missing IS NULL", args)
+            let paths = try db.query("SELECT path FROM listing WHERE \(c) AND verdict='review' AND user_verdict IS NULL AND moved_to IS NULL AND missing IS NULL", args)
                 .compactMap { $0["path"] as? String }
             kept = try choose(.keep, paths: paths, db: db, progress: progress, undecidedOnly: true)
             if kept > 0 { try Rules.reapply(db: db, config: AppConfig.load(), paths: paths) }

@@ -70,7 +70,7 @@ struct DriveBanner: View {
     }
 
     private func refresh() async {
-        let volInfo = await store.reader.volumeStatus()
+        let volInfo = await store.counter.volumeStatus()
         let mounted = await Task.detached(priority: .utility) { DriveRecovery.mounted() }.value
         let known = volInfo.all
         let key = "offline." + store.db.url.path

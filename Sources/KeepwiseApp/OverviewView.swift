@@ -15,6 +15,8 @@ struct OverviewView: View {
     @State private var data = OverviewData()
     @State private var cards: [CleanupCard] = []
     @State private var noticed: [Learning.Suggestion] = []
+    /// Nil until counted (when Library details is opened).
+    @State private var cameraCounts: (list: [(String, Int)], sampled: Bool)?
     @State private var width: CGFloat = 900
     private var wide: Bool { width > 820 && Theme.scale <= 1.5 }
 
@@ -47,6 +49,7 @@ struct OverviewView: View {
                 } label: {
                     Text("Library details").font(Theme.caption(16, weight: .semibold))
                 }
+                .task(id: OverviewKey(ready: statistics, facetsVersion: store.facetsVersion, scopeFolder: store.scopeFolder)) { await loadCameras() }
             }
             .padding(28)
             .frame(maxWidth: 1180, alignment: .leading)
@@ -57,14 +60,23 @@ struct OverviewView: View {
         // Keyed on the counts (not every refresh), so a running scan doesn't reload the page every few seconds for nothing.
         .task(id: OverviewKey(ready: store.facetsVersion > 0, facetsVersion: store.facetsVersion, scopeFolder: store.scopeFolder)) {
             guard store.facetsVersion > 0 else { return }   // counts first; this follows
-            let reader = store.reader, facets = store.facets, units = store.units
+            let reader = store.counter, facets = store.facets, units = store.units
             async let d = reader.overview()
             async let c = reader.cleanupCards(facets, units: units)
             let (dd, cc) = await (d, c)
+            guard !Task.isCancelled else { return }
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { data = dd; cards = cc }
             let n = await reader.suggestions()
+            guard !Task.isCancelled else { return }
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { noticed = n }
         }
+    }
+
+    /// Camera models take a few seconds on a big library, so only once Library details is open.
+    private func loadCameras() async {
+        guard statistics, store.facetsVersion > 0 else { return }
+        let found = await store.counter.cameras()
+        if !Task.isCancelled { cameraCounts = found }
     }
 
     private var statement: some View {
@@ -294,7 +306,8 @@ struct OverviewView: View {
 
     private var cameras: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(data.cameras.prefix(6), id: \.0) { name, n in
+            ForEach(cameraCounts?.list ?? [], id: \.0) { model, n in
+                let name = OverviewData.cameraName(model)
                 Button {
                     store.search = name
                     store.filter = .all
@@ -302,14 +315,16 @@ struct OverviewView: View {
                     HStack {
                         Text(name).font(.system(size: Theme.sz(12.5))).lineLimit(1)
                         Spacer()
-                        Text((data.camerasSampled ? "≈ " : "") + n.formatted()).font(Theme.data).foregroundStyle(.secondary)
+                        Text((cameraCounts?.sampled == true ? "≈ " : "") + n.formatted()).font(Theme.data).foregroundStyle(.secondary)
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help("Search photos taken with \(name)")
             }
-            if data.cameras.isEmpty {
+            if cameraCounts == nil {
+                ProgressView().controlSize(.small).accessibilityLabel("Counting cameras")
+            } else if cameraCounts?.list.isEmpty == true {
                 Text("No camera details yet.").font(.system(size: Theme.sz(12))).foregroundStyle(.secondary)
             }
         }
@@ -392,13 +407,10 @@ struct OverviewData {
     var years: [YearRow] = []
     var categories: [(String, Int)] = []
     var pins: [Pin] = []
-    var cameras: [(String, Int)] = []
-    /// Large libraries: camera counts are estimated from a sample of photos.
-    var camerasSampled = false
     var whatsappKept = 0
     var span: String?
 
-    /// Every query here is answered from an index or a small sample, so the page loads quickly at any size.
+    /// Everything here comes from the list index, so the page loads quickly at any size.
     static func load(_ db: Database) -> OverviewData {
         var d = OverviewData()
         let iso = ISO8601DateFormatter()
@@ -406,16 +418,12 @@ struct OverviewData {
         func evenly(_ ids: [Int64], _ n: Int) -> [Int64] {
             ids.count <= n ? ids : stride(from: 0, to: ids.count, by: max(1, ids.count / n)).map { ids[$0] }
         }
-        // Best moments: candidates are the most keepable by score plus an even sample of everything kept
-        // (row ids straight off the covering index), then ranked on quality.
-        let kept = "verdict='keep' AND sensitive IS NULL AND exact_dup_of IS NULL AND \(LibraryFilter.inPlace)"
-        let candidates = Set(ints("SELECT rowid id FROM media WHERE \(kept) AND keep_p IS NOT NULL ORDER BY keep_p DESC LIMIT 400")
-                             + evenly(ints("SELECT rowid id FROM media WHERE \(kept)"), 1000))
-        let rows = candidates.isEmpty ? [] : ((try? db.query("""
+        // Best moments: the sharpest, most keepable photos of everything kept.
+        let rows = (try? db.query("""
             SELECT path, filename, kind, verdict, title, best_date, place, ai_keep, ai_category, whatsapp, screenshot, near_dup_group, sha256
-            FROM media WHERE rowid IN (\(candidates.map(String.init).joined(separator: ","))) AND kind='photo'
+            FROM listing WHERE verdict='keep' AND kind='photo' AND sensitive IS NULL AND exact_dup_of IS NULL AND \(LibraryFilter.inPlace)
             ORDER BY (COALESCE(ai_keep,0) * (1 + COALESCE(ai_quality,2)) + COALESCE(aesthetic,0)) DESC LIMIT 60
-            """)) ?? [])
+            """)) ?? []
         // Prefer variety: at most two photos from the same day.
         var perDay: [String: Int] = [:]
         for r in rows {
@@ -429,21 +437,21 @@ struct OverviewData {
                 whatsapp: r["whatsapp"] as? Double ?? 0, screenshot: 0, nearGroup: nil, sha: r["sha256"] as? String ?? ""))
             if d.best.count == 9 { break }
         }
-        // Years × verdict, off media_verdict(verdict, best_date). Exact copies already carry verdict 'duplicate'.
+        // Years × verdict. Exact copies already carry verdict 'duplicate'.
         for r in (try? db.query("""
             SELECT substr(best_date,1,4) y, COALESCE(verdict,'none') v, COUNT(*) n
-            FROM media WHERE best_date IS NOT NULL GROUP BY y, v ORDER BY y
+            FROM listing WHERE best_date IS NOT NULL GROUP BY y, v ORDER BY y
             """)) ?? [] {
             let v = (r["v"] as? String).flatMap(Verdict.init(rawValue:))?.displayName ?? "No suggestion yet"
             d.years.append(YearRow(year: r["y"] as? String ?? "?", verdict: v, count: Int(r["n"] as? Int64 ?? 0)))
         }
         if let a = d.years.first?.year, let b = d.years.last?.year { d.span = a == b ? a : "\(a) to \(b)" }
-        d.categories = ((try? db.query("SELECT ai_category c, COUNT(*) n FROM media WHERE ai_category IS NOT NULL GROUP BY c ORDER BY n DESC")) ?? [])
+        d.categories = ((try? db.query("SELECT ai_category c, COUNT(*) n FROM listing WHERE ai_category IS NOT NULL GROUP BY c ORDER BY n DESC")) ?? [])
             .compactMap { r in (r["c"] as? String).map { ($0, Int(r["n"] as? Int64 ?? 0)) } }
-        // Map pins: one per place (counted off the covering index), positioned by one photo from each.
-        let byPlace = (try? db.query("SELECT place p, COUNT(*) n, MIN(rowid) r FROM media WHERE place IS NOT NULL GROUP BY place ORDER BY n DESC LIMIT 300")) ?? []
+        // Map pins: one per place , positioned by one photo from each.
+        let byPlace = (try? db.query("SELECT place p, COUNT(*) n, MIN(rowid) r FROM listing WHERE place IS NOT NULL GROUP BY place ORDER BY n DESC LIMIT 300")) ?? []
         if !byPlace.isEmpty {
-            let coords = Dictionary(((try? db.query("SELECT rowid id, lat, lon FROM media WHERE rowid IN (\(byPlace.compactMap { $0["r"] as? Int64 }.map(String.init).joined(separator: ",")))")) ?? [])
+            let coords = Dictionary(((try? db.query("SELECT rowid id, lat, lon FROM listing WHERE rowid IN (\(byPlace.compactMap { $0["r"] as? Int64 }.map(String.init).joined(separator: ",")))")) ?? [])
                 .compactMap { r -> (Int64, (Double, Double))? in
                     guard let id = r["id"] as? Int64, let la = r["lat"] as? Double, let lo = r["lon"] as? Double else { return nil }
                     return (id, (la, lo))
@@ -455,35 +463,19 @@ struct OverviewData {
             }
         } else {
             // Not geocoded yet: cluster a sample of located files.
-            let ids = evenly(ints("SELECT rowid id FROM media WHERE lat IS NOT NULL"), 3000)
+            let ids = evenly(ints("SELECT rowid id FROM listing WHERE lat IS NOT NULL"), 3000)
             if !ids.isEmpty {
-                let scale = max(1, ((try? db.query("SELECT COUNT(*) n FROM media WHERE lat IS NOT NULL").first?["n"] as? Int64) ?? 1) / Int64(ids.count))
+                let scale = max(1, ((try? db.query("SELECT COUNT(*) n FROM listing WHERE lat IS NOT NULL").first?["n"] as? Int64) ?? 1) / Int64(ids.count))
                 d.pins = ((try? db.query("""
-                    SELECT ROUND(lat,2) la, ROUND(lon,2) lo, COUNT(*) n FROM media WHERE rowid IN (\(ids.map(String.init).joined(separator: ","))) GROUP BY la, lo
+                    SELECT ROUND(lat,2) la, ROUND(lon,2) lo, COUNT(*) n FROM listing WHERE rowid IN (\(ids.map(String.init).joined(separator: ","))) GROUP BY la, lo
                     """)) ?? []).compactMap { r in
                     guard let la = r["la"] as? Double, let lo = r["lo"] as? Double else { return nil }
                     return Pin(name: "", fullPlace: nil, coordinate: .init(latitude: la, longitude: lo), count: Int((r["n"] as? Int64 ?? 0) * scale))
                 }
             }
         }
-        (d.cameras, d.camerasSampled) = cameras(db)
-        d.whatsappKept = Int((try? db.query("SELECT COUNT(*) n FROM media WHERE whatsapp>=0.5 AND verdict='keep'").first?["n"] as? Int64) ?? 0)
+        d.whatsappKept = Int((try? db.query("SELECT COUNT(*) n FROM listing WHERE whatsapp>=0.5 AND verdict='keep'").first?["n"] as? Int64) ?? 0)
         return d
-    }
-
-    /// Camera models live only in the record JSON. Instead of decoding every record, read up to 3,000 evenly spaced
-    /// photos (row ids come off the kind index) and scale the counts up.
-    static func cameras(_ db: Database) -> ([(String, Int)], Bool) {
-        let ids = ((try? db.query("SELECT rowid id FROM media WHERE kind='photo'")) ?? []).compactMap { $0["id"] as? Int64 }
-        guard !ids.isEmpty else { return ([], false) }
-        let step = max(1, ids.count / 3000)
-        let sample = stride(from: 0, to: ids.count, by: step).map { ids[$0] }
-        var counts: [String: Int] = [:]
-        for chunk in stride(from: 0, to: sample.count, by: 500).map({ Array(sample[$0..<min($0 + 500, sample.count)]) }) {
-            let rows = (try? db.query("SELECT TRIM(COALESCE(json_extract(record,'$.camera.model'),'')) m FROM media WHERE rowid IN (\(chunk.map(String.init).joined(separator: ",")))")) ?? []
-            for r in rows { if let m = r["m"] as? String, !m.isEmpty { counts[m, default: 0] += step } }
-        }
-        return (counts.sorted { $0.value > $1.value }.prefix(6).map { (cameraName($0.key), $0.value) }, step > 1)
     }
 
     /// Friendly names for common camera model codes.

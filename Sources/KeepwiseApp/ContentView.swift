@@ -46,28 +46,24 @@ struct ContentView: View {
         Task {
             defer { preparingReview = false }
             do {
-                let paths = try await store.reader.paths(query)
                 var length = batch
                 if dailyGoal > 0 && !together {
                     let done = await store.reader.reviewedToday()
                     let remaining = done >= dailyGoal ? dailyGoal : dailyGoal - done
                     length = min(length ?? remaining, remaining)
                 }
+                let (paths, start, following) = try await store.reader.reviewQueue(
+                    query, saved: together ? nil : store.reviewPath ?? store.selection.first, batch: length)
                 guard current == store.currentQuery, folder == store.scopeFolder, offline == store.offlineDrives, hidden == store.hiddenFolders, !store.reviewOpen else { return }
                 guard !paths.isEmpty else {
                     store.showToast(together ? "No available non-private photos in this folder." : "Nothing left to review here. Choose All Files to revisit decisions.")
                     return
                 }
-                let start = together ? 0 : ReviewPosition.start(paths, saved: store.reviewPath ?? store.selection.first)
-                let end = min(paths.count, start + (length ?? paths.count))
                 // Another sheet (Compare, Practice, the shortcut guide) would block this one, and its
                 // onDismiss would then never clear reviewOpen. The sheet's onAppear sets it instead.
                 guard store.comparison == nil, !showingPractice else { return }
-                if length != nil {
-                    session = ReviewSession(paths: Array(paths[start..<end]), start: 0, following: end < paths.count ? paths[end] : nil, together: together, requestedBatch: batch)
-                } else {
-                    session = ReviewSession(paths: paths, start: start, following: nil, together: together, requestedBatch: nil)
-                }
+                session = ReviewSession(paths: paths, start: start, following: following, together: together,
+                                        requestedBatch: length == nil ? nil : batch)
             } catch { store.lastError = error.localizedDescription }
         }
     }
