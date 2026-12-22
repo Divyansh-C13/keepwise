@@ -307,7 +307,21 @@ public final class Database {
             choices TEXT NOT NULL,         -- your verdict, note, tags and people, as JSON
             first_seen REAL, removed_at REAL,
             PRIMARY KEY(content_id, filename));
+        CREATE TABLE IF NOT EXISTS added_folders(
+            path TEXT PRIMARY KEY,         -- a folder you added, on any kind of drive
+            left_out INTEGER NOT NULL DEFAULT 0);  -- 1: a folder inside one, taken out with Remove from Library
         """)
+        if try query("SELECT 1 FROM meta WHERE key='added_folders'").isEmpty {
+            // Libraries from before this table: the folders known by their marker, if any of their files are still here.
+            for row in try query("SELECT path FROM roots") {
+                guard let p = row["path"] as? String else { continue }
+                let (c, a) = FolderScope.condition(p)
+                if !(try query("SELECT 1 FROM main.media WHERE \(c) AND moved_to IS NULL LIMIT 1", a)).isEmpty {
+                    try run("INSERT OR IGNORE INTO added_folders(path) VALUES(?)", [p])
+                }
+            }
+            try run("INSERT INTO meta(key, value) VALUES('added_folders','1')", [])
+        }
         // Files already missing before dates were kept: count from now.
         try exec("UPDATE media SET missing_since=CAST(strftime('%s','now') AS REAL) WHERE missing=1 AND missing_since IS NULL")
         // The drive journal (step 4): on/off per added folder, and how long the file was after the last write.

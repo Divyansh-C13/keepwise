@@ -223,7 +223,46 @@ extension Database {
                 try run("DELETE FROM media WHERE rowid=?", [rowid])
             }
         }
+        try noteRemoved(f)
         return (rows.count, kept)
+    }
+
+    // MARK: the folders you added
+
+    /// You added this folder: "Check for New Files" looks here from now on, also in any part of it you once took out.
+    public func noteAdded(_ folder: String) throws {
+        let (c, a) = Self.atOrInside(folder)
+        try run("DELETE FROM added_folders WHERE left_out=1 AND \(c)", a)
+        try run("INSERT INTO added_folders(path) VALUES(?) ON CONFLICT(path) DO UPDATE SET left_out=0", [folder])
+    }
+
+    /// You took this folder out: it is no longer looked at, and if it sits inside an added folder it stays out of that one.
+    private func noteRemoved(_ folder: String) throws {
+        let (c, a) = Self.atOrInside(folder)
+        try run("DELETE FROM added_folders WHERE \(c)", a)
+        if try addedFolders().contains(where: { folder.hasPrefix($0 + "/") }) {
+            try run("INSERT INTO added_folders(path, left_out) VALUES(?,1)", [folder])
+        }
+    }
+
+    /// The folders you added, without any that sit inside another one of them.
+    public func addedFolders() throws -> [String] {
+        var out: [String] = []
+        for row in try query("SELECT path FROM added_folders WHERE left_out=0 ORDER BY path || '/'") {
+            guard let p = row["path"] as? String else { continue }
+            if let last = out.last, p.hasPrefix(last + "/") { continue }
+            out.append(p)
+        }
+        return out
+    }
+
+    /// Folders taken out of the library: looking for new files skips them.
+    func leftOutFolders() throws -> Set<String> {
+        Set(try query("SELECT path FROM added_folders WHERE left_out=1").compactMap { $0["path"] as? String })
+    }
+
+    private static func atOrInside(_ folder: String) -> (String, [Any?]) {
+        ("(path = ? OR substr(path, 1, length(?)) = ?)", [folder, folder + "/", folder + "/"])
     }
 
     /// Your choices for a file taken out with Remove from Library, if this content came back under the same name.

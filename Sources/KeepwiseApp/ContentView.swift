@@ -183,8 +183,10 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .openAISettings)) { _ in SettingsTab.ai.choose(); openSettings() }
         .searchable(text: $store.search, placement: .toolbar, prompt: "Search: beach, receipt, birthday, family…")
         .onChange(of: store.search) {
-            if !store.search.isEmpty && (store.filter == .overview || store.filter == .peopleMap) { store.filter = .all }
+            if !store.search.isEmpty && isPage { store.filter = .all }
         }
+        // Home and People have nothing to search in: a word left in the box there would look like a broken search.
+        .onChange(of: store.filter) { if isPage, !store.search.isEmpty { store.search = "" } }
         .tint(Theme.indigo)
         .toolbar { toolbar }
         .onAppear { store.jobs = jobs; jobs.store = store; store.undoManager = undoManager; AppDelegate.activeJobs = jobs }
@@ -300,11 +302,12 @@ struct ContentView: View {
         if !store.isNew { ToolbarItemGroup(placement: .primaryAction) {
             if !simple && !store.config.localOnly {
             Menu {
-                Button("Check unchecked files in this view…") { jobs.analyze(store: store) }
-                Button("Check unchecked files in all ticked folders…") { jobs.analyze(store: store, whole: true) }
-                Button("Check the selected files again (\(store.selection.count))") { jobs.analyze(store: store, paths: Array(store.selection)) }
+                Button("Check This List…") { jobs.analyze(store: store) }
+                Button("Check All Ticked Folders…") { jobs.analyze(store: store, whole: true) }
+                Button(store.selection.isEmpty ? "Check Selected Files Again…" : "Check \(store.selection.count.fileCountText) Again…") { jobs.analyze(store: store, paths: Array(store.selection)) }
                     .disabled(store.selection.isEmpty)
-                Button("Quick suggestions only (no descriptions)") { jobs.analyze(store: store, describe: false) }
+                Divider()
+                Button("Suggestions Only, No Descriptions…") { jobs.analyze(store: store, describe: false) }
             } label: {
                 Label("Check with AI", systemImage: "sparkles")
             } primaryAction: {
@@ -326,41 +329,38 @@ struct ContentView: View {
                     .disabled(store.loading || store.totalCount == 0 || store.filter == .peopleMap)
                 Button("Review Together…") { review(together: true) }
                     .disabled(store.scopeFolder == nil || store.loading || store.filter == .peopleMap)
-                    .help("Choose a folder to review its photos together. Private files are excluded.")
-                Button("Practice Review…") { showingPractice = true }
+                    .help("Choose a folder in the sidebar to review its photos with others in the room. Private files stay out.")
                 if simple && !store.config.localOnly {
                     Button("Check This View with AI…") { jobs.analyze(store: store) }.disabled(jobs.running)
                 }
                 Divider()
-                Button("Save This Search…") {
+                Button("Check for New Files") { jobs.checkForNewFiles(store: store) }.disabled(jobs.running)
+                Button("Refresh Suggestions") { store.recheck(matchFaces: true) }
+                    .help("Work out copies, similar shots, problems and people again, on this Mac")
+                Divider()
+                Button("Save as a Search…") {
                     savedName = store.search.isEmpty ? store.filter.title : store.search
                     namingSearch = true
-                }.disabled(store.filter == .overview || store.filter == .peopleMap)
-                Divider()
-                Button("Export Photos Without Location…") { exportPrivatePhotos() }
-                    .disabled(store.items.isEmpty || jobs.running)
-                Button("Export Kept Photos to a Folder…") { exportKeepers(organizeByDate: true) }
-                    .help("Copies kept photos and videos into Year/Month folders. Private files and other file types are left out.")
-                    .disabled((store.counts[.verdict(.keep)] ?? 0) == 0 || jobs.running)
-                Button("Export Current List to a Folder…") { exportCurrentListToFolder() }
-                    .disabled(store.items.isEmpty || jobs.running)
-                Divider()
-                Button(store.isTruncated ? "Export all \(store.matchingTotal.formatted()) as CSV…" : "Export current list as CSV…") { exportCSV() }
-                    .disabled(store.items.isEmpty)
-                Button(store.isTruncated ? "Move all \(store.matchingTotal.formatted()) to Cleanup…" : "Move current list to Cleanup…") {
-                    prepareMove(MoveRequest(source: .query(store.currentQuery)))
+                }.disabled(isPage)
+                Menu("Export") {
+                    Button("This List to a Folder…") { exportCurrentListToFolder() }
+                        .disabled(isPage || store.items.isEmpty || jobs.running)
+                    Button("This List Without Locations, for Sharing…") { exportPrivatePhotos() }
+                        .disabled(isPage || store.items.isEmpty || jobs.running)
+                    Button("Kept Photos, in Year and Month Folders…") { exportKeepers(organizeByDate: true) }
+                        .disabled((store.counts[.verdict(.keep)] ?? 0) == 0 || jobs.running)
+                    Divider()
+                    Button("This List as a Spreadsheet (CSV)…") { exportCSV() }
+                        .disabled(isPage || store.items.isEmpty)
                 }
-                .disabled(store.items.isEmpty || jobs.running)
-                Button("Move selected (\(store.selection.count)) to Cleanup…") { prepareMove(MoveRequest(source: .paths(Array(store.selection)))) }
-                    .disabled(store.selection.isEmpty || jobs.running)
                 Divider()
-                Button("Refresh suggestions and people") { store.recheck(matchFaces: true) }
-                    .help("Re-run protection, blur, duplicate and face rules on this Mac. No cloud calls.")
+                Button(store.selection.isEmpty ? "Move This List to Cleanup…" : "Move \(store.selection.count.fileCountText) to Cleanup…") {
+                    prepareMove(MoveRequest(source: store.selection.isEmpty ? .query(store.currentQuery) : .paths(Array(store.selection))))
+                }
+                .disabled(isPage || store.items.isEmpty || jobs.running)
             } label: { Label("More", systemImage: "ellipsis.circle") }
             .help("Review, save, export and move the current list")
 
-            Button { openWindow(id: "activity") } label: { Label("Activity & Recovery", systemImage: "clock.arrow.circlepath") }
-                .help("What Keepwise is doing, and files moved to Cleanup that you can put back")
         } }
         if !store.isNew { ToolbarItem(placement: .primaryAction) {
             Button(action: toggleDetails) { Label("Details", systemImage: "sidebar.right") }
@@ -368,6 +368,9 @@ struct ContentView: View {
             .help(panelVisible ? "Hide the details panel (⌥⌘I)" : "Show the details panel (⌥⌘I)")
         } }
     }
+
+    /// Home and People have no list to save, export or move.
+    private var isPage: Bool { store.filter == .overview || store.filter == .peopleMap }
 
     private func addWaitingFolders() {
         let folders = AppDelegate.waitingFolders
@@ -427,7 +430,7 @@ struct ContentView: View {
         p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = true
         p.message = stripMetadata
             ? "Export non-private photos in this list as JPEGs without location tags. First frame only, up to 4096 pixels. Videos and other files stay out."
-            : "Copy files with original metadata, including locations. Private files and folder units stay out. For sharing, use Export Photos Without Location."
+            : "Copy files with original metadata, including locations. Private files and folder units stay out. For sharing, use Export › This List Without Locations."
         p.prompt = "Copy Here"
         guard p.runModal() == .OK, let dest = p.url else { return }
         let reader = store.reader
@@ -714,6 +717,14 @@ struct LibraryHeader: View {
                     titleAndCount
                     FlowLayout(spacing: 10) { controls }
                 }
+            }
+            if !store.search.isEmpty, store.filter != .all || store.scopeFolder != nil {
+                HStack(spacing: 6) {
+                    Text("Only looking in “\(store.filter == .all ? (store.scopeFolder.map { ($0 as NSString).lastPathComponent } ?? "") : store.filter.title)”.")
+                        .foregroundStyle(.secondary)
+                    Button("Search Everything") { store.filter = .all; store.scopeFolder = nil; store.showAllFolders() }.buttonStyle(.link)
+                }
+                .font(.system(size: Theme.sz(12.5)))
             }
             if let sub = store.filter.subtitle, store.search.isEmpty {
                 Text(sub).font(.system(size: Theme.sz(12.5))).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -1012,12 +1023,12 @@ struct EmptyLibraryView: View {
                 FirstRunView(onChoose: onScan)
             } else if store.refinements != SearchFilters() {
                 Text("No matches for these filters").font(Theme.caption(20))
-                Button("Clear filters") { store.refinements = SearchFilters() }
+                Button("Clear Filters") { store.refinements = SearchFilters() }
             } else if !store.search.isEmpty {
                 Image(systemName: "magnifyingglass").font(.system(size: Theme.sz(40), weight: .light)).foregroundStyle(.secondary)
                 Text("Nothing matches “\(store.search)”").font(Theme.caption(20))
                 if store.scopeFolder != nil || store.filter != .all || !store.hiddenFolders.isEmpty {
-                    Button("Search all folders and file types") { store.filter = .all; store.scopeFolder = nil; store.showAllFolders() }
+                    Button("Search Everything") { store.filter = .all; store.scopeFolder = nil; store.showAllFolders() }
                 }
                 Text("Search looks in descriptions, places, people, cameras, file names and text inside files. Try a simpler word.")
                     .multilineTextAlignment(.center).foregroundStyle(.secondary).frame(maxWidth: 360)

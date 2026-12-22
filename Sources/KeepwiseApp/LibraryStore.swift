@@ -274,6 +274,8 @@ final class LibraryStore {
 
     static let pageLimit = 20_000
 
+    var watchedFolders: [String] { (try? db.addedFolders()) ?? [] }
+
     struct Bookmark: Codable {
         var query: ItemQuery
         var folder: String?

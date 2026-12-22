@@ -27,6 +27,8 @@ public final class LocalPipeline {
         public var rescanUnchanged = false
         public var visionMaxPixel = 1600
         public var geocode = false
+        /// Looking for new files in folders already added: what you took out of the library stays out.
+        public var recheck = false
         public var nearDuplicateThreshold: Float = 0.4
         public init() {}
     }
@@ -113,7 +115,7 @@ public final class LocalPipeline {
 
     /// Lists `root` without following symlinks: files to scan, folders to record as one item, folders it couldn't read.
     /// Internal metadata (.Spotlight-V100, .fseventsd, ~/Library…) is skipped; everything else, hidden or not, is seen.
-    public static func plan(_ root: URL, kinds: Set<MediaKind> = AppConfig.load().scanKinds,
+    public static func plan(_ root: URL, kinds: Set<MediaKind> = AppConfig.load().scanKinds, leaveOut: Set<String> = [],
                             progress: (String) -> Void = { _ in }) throws -> ScanPlan {
         let fm = FileManager.default
         var plan = ScanPlan()
@@ -123,6 +125,7 @@ public final class LocalPipeline {
         while let item = stack.popLast() {
             if Task.isCancelled { plan.complete = false; break }
             let dir = item.dir
+            if !item.isRoot, !leaveOut.isEmpty, leaveOut.contains(dir.path) { continue }
             var mark = item.mark
             if !item.isRoot, let early = UnitDetector.preclassify(dir: dir, isPackage: item.isPackage, contentType: item.contentType) {
                 switch early {
@@ -215,6 +218,7 @@ public final class LocalPipeline {
 
         let lock = try ScanLock.claim(db: db, root: root.path)
         defer { lock.release() }
+        if !options.recheck { try db.noteAdded(root.path) }
 
         // At most ~10 progress updates a second; the final state is always delivered.
         var lastEmit = Date.distantPast
@@ -227,7 +231,7 @@ public final class LocalPipeline {
         var p = Progress()
         p.current = "listing files"; emit(p, force: true)
         let config = AppConfig.load()
-        let plan = try Self.plan(root, kinds: config.scanKinds) { p.current = $0; emit(p) }
+        let plan = try Self.plan(root, kinds: config.scanKinds, leaveOut: options.recheck ? db.leftOutFolders() : []) { p.current = $0; emit(p) }
         p.total = plan.files.count + plan.units.count
         p.warnings = plan.warnings
         if !plan.complete { p.stoppedReason = "cancelled"; emit(p, force: true); return p }
