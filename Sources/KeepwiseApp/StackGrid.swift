@@ -152,34 +152,27 @@ private struct StackCard: View {
             .accessibilityLabel(items.count > 1 ? "\(cover.filename), \(items.count) similar photos. Compare" : "\(cover.filename). Show photo")
             .accessibilityAddTraits(isFocused ? .isSelected : [])
 
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    Text(cover.filename).lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: 4)
-                    coverMenu(cover: cover)
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(cover.filename).lineLimit(2).truncationMode(.middle)
-                        .fixedSize(horizontal: false, vertical: true)
-                    coverMenu(cover: cover)
-                }
-            }
+            Text(cover.filename).font(.system(size: Theme.sz(12))).lineLimit(1).truncationMode(.middle)
+                .foregroundStyle(.secondary).help(cover.path)
+        }
+        .contextMenu {
+            Button(items.count > 1 ? "Compare \(items.count) Photos" : "Show Photo") { onOpen(cover) }
+            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: cover.path)]) }
+            coverMenu(cover: cover)
         }
     }
 
     @ViewBuilder private func coverMenu(cover: MediaItem) -> some View {
         if items.count > 1 {
-            Menu("Cover") {
+            Menu("Photo on Top") {
                 ForEach(items) { item in
                     Button { preferred = item.path } label: {
                         Label(item.filename, systemImage: item.path == cover.path ? "checkmark" : "photo")
                     }.help(item.path)
                 }
                 Divider()
-                Button("Use Suggested Cover") { preferred = "" }
+                Button("Let Keepwise Choose") { preferred = "" }
             }
-            .fixedSize()
-            .help("Change the cover without changing your decisions.")
         }
     }
 }
