@@ -5,10 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
 ### Added
 - A setup guide on the first screen: check files **on this Mac only**, or **with AI too**. **Set Up AI** walks through choosing Gemini or Claude, getting a key, pasting it and setting a daily limit, and checks the key before saving it. It also opens from the Welcome Guide, and from Check with AI when there is no key yet.
 - **What’s in This Folder…** (right-click a folder, or use the link in the folder bar): mark it as personal, a project, samples, papers or downloads, describe it in your own words, and optionally never send its files to AI. It covers the folders inside. Projects, samples and papers are never suggested for cleanup and stay out of best moments, People and the kept-photos export; search and AI use your description. Keepwise asks when a folder looks like a project. Also `keepwise folder describe` and the `describe_folder` tool for Claude.
-- Automatic updates: Keepwise checks once a day, shows when a new version is out with what changed, verifies the download, and installs it when you quit or choose Restart to Update. **Check for Updates…** is in the Keepwise menu, and both steps can be turned off in Settings.
+- Update checks: Keepwise looks once a day and shows when a new version is out, with what changed and a link to download it. **Check for Updates…** is in the Keepwise menu, and the daily check can be turned off in Settings.
 - Several Claude API keys, each with its own name and optional daily limit. When one is rate limited, out of credit or at its limit, Keepwise carries on with the next.
 - **AI Usage** window: files checked, tokens and cost per day, by key or by model, with what is left of each limit.
 - A first screen that explains the app and starts with a folder, Pictures, Downloads or a practice review with sample photos, and a view of what is being found while the first folder is scanned.
@@ -28,6 +30,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Restoring a safety copy can restart Keepwise for you: **Restart and Restore**.
 - “Keepwise noticed…” makes one suggestion when two rules point at the same files.
 - The two limits in Advanced sorting can no longer contradict each other.
+- A scan you stopped offers **Continue**, and the question when you quit during work says what is kept.
 - Large libraries open much faster. Counts, lists and Home are answered from one index, and coming back to Home is immediate.
 - **To Review** counts the files that need a decision, not every file.
 - Suggestions Keepwise isn't sure about are called "Needs a look". "Decide Later" is only ever your own choice.
@@ -67,5 +70,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 - Renamed from PhotoSense. Existing libraries, Keychain keys and folder markers from PhotoSense keep working.
 
-[Unreleased]: https://github.com/Divyansh-C13/keepwise/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Divyansh-C13/keepwise/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Divyansh-C13/keepwise/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Divyansh-C13/keepwise/releases/tag/v0.1.0
