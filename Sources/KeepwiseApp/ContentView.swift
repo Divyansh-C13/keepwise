@@ -535,11 +535,11 @@ struct ContentView: View {
     private func exportCSV() {
         let p = NSSavePanel()
         p.allowedContentTypes = [.commaSeparatedText]
-        let details = NSButton(checkboxWithTitle: "Include paths, names, descriptions and coordinates", target: nil, action: nil)
+        let details = NSButton(checkboxWithTitle: "Also include names, locations on disk, descriptions and map coordinates", target: nil, action: nil)
         details.state = .off
         details.sizeToFit()
         p.accessoryView = details
-        p.message = "The basic CSV contains file types, decisions and sizes. Private files and folder units are always excluded."
+        p.message = "Lists each file’s type, choice and size. Private files, and folders treated as one item, are always left out."
         p.nameFieldStringValue = "Keepwise - \(store.filter.title).csv"
         guard p.runModal() == .OK, let url = p.url else { return }
         let includeDetails = details.state == .on
