@@ -45,6 +45,8 @@ struct ReviewView: View {
     @State private var comparison: ComparisonRequest?
     /// Files that got their label in Compare: no need to ask about them again.
     @State private var settled = Set<String>()
+    /// Comparisons made from here, each with how many choices came before it, so Undo goes back in order.
+    @State private var compared: [(after: Int, index: Int, paths: Set<String>, undo: @MainActor () async -> Void)] = []
 
     private let sheetSize: CGSize = {
         let f = NSApp.libraryWindow?.contentLayoutRect.size ?? CGSize(width: 1200, height: 800)
@@ -130,7 +132,7 @@ struct ReviewView: View {
     private var undoButton: some View {
         Button { undo() } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
             .keyboardShortcut("z", modifiers: .command)
-            .disabled(trail.last == nil)
+            .disabled(trail.last == nil && compared.isEmpty)
             .help("Undo the last decision (⌘Z)")
             .scaledButton()
     }
@@ -227,7 +229,11 @@ struct ReviewView: View {
         Task {
             await store.comparisonWork?.value
             let now = await store.reader.records(paths)
-            settled.formUnion(now.filter { $0.userVerdict != nil }.map(\.path))
+            let decided = Set(now.filter { $0.userVerdict != nil }.map(\.path))
+            if let undo = store.undoComparison, !decided.isSubset(of: settled) {
+                compared.append((after: trail.count, index: index, paths: decided.subtracting(settled), undo: undo))
+            }
+            settled.formUnion(decided)
             guard let current, record?.path == current, let fresh = now.first(where: { $0.path == current }) else { return }
             record = fresh
             similar = now
@@ -423,7 +429,22 @@ struct ReviewView: View {
     }
 
     private func undo() {
-        guard !saving, let last = trail.last else { return }
+        guard !saving else { return }
+        if let last = compared.last, last.after == trail.count {
+            saving = true
+            compared.removeLast()
+            Task {
+                defer { saving = false }
+                await last.undo()
+                settled.subtract(last.paths)
+                summary = false
+                completed = false
+                VoiceOver.announce("Undid the comparison. Item \(last.index + 1) of \(queue.count)")
+                if last.index == index { await load() } else { go(to: last.index, announce: false) }
+            }
+            return
+        }
+        guard let last = trail.last else { return }
         saving = true
         Task {
             defer { saving = false }
