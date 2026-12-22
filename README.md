@@ -14,10 +14,10 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/walkthrough.gif" width="900" alt="Keepwise walkthrough: cleanup suggestions, folder review, reasons for each suggestion, exact copies, documents and leftover downloads">
+  <img src="docs/images/walkthrough.gif" width="900" alt="Keepwise walkthrough: Home with cleanup suggestions, exact copies, reviewing a photo, similar shots, and comparing them side by side">
 </p>
 
-Keepwise is a native macOS app for the folders nobody wants to sort: phone backups, old laptops, WhatsApp dumps, restored drives. It looks at every photo, video and file, groups copies and near-copies, and suggests **keep**, **review**, **junk**, **document** or **duplicate**, with a short reason you can check. Most of the work happens on your Mac. Cloud AI is optional.
+Keepwise is a native macOS app for the folders nobody wants to sort: phone backups, old laptops, WhatsApp dumps, restored drives. It looks at every photo, video and file, groups copies and near-copies, and suggests what to keep and what to clean up, with a short reason you can check. Most of the work happens on your Mac. Cloud AI is optional.
 
 Keepwise never deletes anything on its own. When you clean up, it moves files to a folder you choose and writes an undo log first.
 
@@ -26,7 +26,10 @@ Keepwise never deletes anything on its own. When you clean up, it moves files to
 - **Everything, not just photos.** Photos, videos, PDFs, Office files, spreadsheets, text, audio, archives and installers, from internal disks, external drives and network folders.
 - **On-device analysis.** Dates and GPS, text in images, faces and people, screenshots and WhatsApp forwards, exact and near duplicates, documents and expiry dates.
 - **Folders as one item.** Code projects, `node_modules`, app bundles, caches and restored Mac libraries are judged as a single item instead of thousands of files.
-- **Optional cloud AI.** Google Gemini (free tier, several accounts rotated) or Anthropic Claude, with a daily budget. **Local Only** turns every cloud call off.
+- **You say what a folder is for.** Mark it as personal, a project, samples, papers or downloads, and describe it in your own words. Client work and stock photos are never suggested for cleanup and stay out of your family photos, and a folder can be kept away from AI altogether.
+- **Quick review.** One photo at a time with single-key choices, similar shots side by side, and Undo for every step.
+- **Optional cloud AI.** The first screen asks: on this Mac only, or with AI too. AI uses your own Google Gemini (free tier) or Anthropic Claude keys. Add several and Keepwise moves to the next when one reaches its limit. **Local Only** turns every cloud call off.
+- **AI Usage.** What each key and model used and cost, day by day, against the limits you set.
 - **Privacy rules.** Keys, passwords, contacts, calendars, shell histories and other private files are recognised and never sent to AI.
 - **Drives that come and go.** Drives are recognised by volume ID, so a renamed or remounted drive keeps its choices and AI results. Folders can be moved or renamed too.
 - **Safe cleanup.** Moves instead of deletes, a preview before every move, and one-click undo.
@@ -34,8 +37,10 @@ Keepwise never deletes anything on its own. When you clean up, it moves files to
 
 ## Privacy and safety
 
-- The library is a SQLite file in `~/Library/Application Support/Keepwise`. Nothing leaves your Mac unless you turn on a cloud AI service.
-- With cloud AI on, a file is sent as a downscaled preview with its date, general region and redacted extracted text. Files the privacy rules hold back are never sent.
+- The library is a SQLite file in `~/Library/Application Support/Keepwise`. Nothing about you or your files leaves your Mac unless you turn on a cloud AI service.
+- Once a day Keepwise asks GitHub whether there is a newer version. The request carries nothing about you or your files (GitHub sees your IP address, as any website does). Turn it off in Settings → General; **Local Only** pauses it too.
+- With cloud AI on, a file is sent as a downscaled preview with its date, general region and redacted extracted text. Files the privacy rules hold back are never sent, and Keepwise asks before every send.
+- With a **free** Gemini key, Google may use what you send to improve its products, and human reviewers may see it ([Google's terms](https://ai.google.dev/gemini-api/terms)). Google says it doesn't with paid billing. Anthropic doesn't train its models on what is sent with an API key by default ([Anthropic's policy](https://privacy.claude.com/en/articles/7996868-is-my-data-used-for-model-training)).
 - API keys live in the macOS Keychain, never in the repository, settings files or logs.
 - Files are never modified, and only ever moved or trashed when you ask.
 
@@ -44,11 +49,16 @@ See [SECURITY.md](SECURITY.md) for details and how to report a problem.
 ## Screenshots
 
 <p align="center">
-  <img src="docs/images/home.png" width="49%" alt="Home: cleanup suggestions, exact copies and installers">
-  <img src="docs/images/details.png" width="49%" alt="A blurry photo with the reason it is suggested for cleanup">
+  <img src="docs/images/home.png" width="49%" alt="Home: what is left to review, and cleanup suggestions with the space each one frees">
+  <img src="docs/images/details.png" width="49%" alt="Exact copies, with the reason one is suggested and a link to its original">
 </p>
 <p align="center">
-  <img src="docs/images/docs.png" width="60%" alt="Documents recognised as insurance, utility bill and rent agreement">
+  <img src="docs/images/review.png" width="49%" alt="Review: one photo at a time, with Keep, Decide Later, Mark for Cleanup and Document buttons">
+  <img src="docs/images/compare.png" width="49%" alt="Compare: four similar shots side by side, with the suggested best marked">
+</p>
+<p align="center">
+  <img src="docs/images/usage.png" width="60%" alt="AI Usage: cost per day, daily limits and tokens for each Claude key">
+  <br><em>AI Usage, for people who turn on cloud AI (sample figures)</em>
 </p>
 
 <sub>Screenshots use a sample library: free stock photos from <a href="https://unsplash.com">Unsplash</a> (via <a href="https://picsum.photos">Lorem Picsum</a>) and made-up documents.</sub>
@@ -58,6 +68,7 @@ See [SECURITY.md](SECURITY.md) for details and how to report a problem.
 1. [Download Keepwise.zip](https://github.com/Divyansh-C13/keepwise/releases/latest/download/Keepwise.zip) from the [latest release](https://github.com/Divyansh-C13/keepwise/releases/latest).
 2. Double-click the zip, then drag **Keepwise** into your **Applications** folder.
 3. Open Keepwise. The first time, macOS says it *could not verify Keepwise is free of malware*, because the app is not signed with a paid Apple developer certificate. Click **Done**, then open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to the Keepwise message. You only do this once.
+4. After that, Keepwise tells you when there is a newer version and can install it for you.
 
 Requires macOS 15 Sequoia or later, on an Apple Silicon or Intel Mac. The download does not include the optional face recognition models (see below). Each release lists the zip's SHA-256 checksum if you want to verify it.
 
@@ -89,14 +100,24 @@ To build the same universal, ad-hoc signed `dist/Keepwise.zip` that releases shi
 
 ## Getting started
 
-1. Open Keepwise and add a folder or drive. The first scan reads every file on your Mac and can take a while on big drives.
-2. Browse the suggestions. Each file shows why it got its verdict, and you can change any verdict.
-3. Optional: turn on an AI service in **Settings → AI Assistant** for better keep/junk calls and short descriptions.
-4. When you are happy, open **Suggested Cleanup** and choose **Move to Cleanup…** to move junk to a folder you pick. Each batch can be undone from **Activity**, or sent to the Trash there once you are sure.
+<p align="center">
+  <img src="docs/images/setup.png" width="70%" alt="First screen: check files on this Mac only, or with AI too">
+</p>
+
+1. Open Keepwise and choose how files are checked: on this Mac only, or with AI too. Not sure? Start on this Mac only; AI can be added at any time.
+2. Choose a folder or drive. Not ready? **Try Sample Photos** shows how reviewing works without touching your files.
+3. The first scan reads every file in that folder, on your Mac. Big drives take a while, and you can start reviewing before it finishes.
+4. On **Home**, choose **Review** to go through suggestions one by one. Each says why, and choices are only labels: nothing moves.
+5. When you are happy, choose **Move to Cleanup…**, check the list and pick a folder. Each move can be put back from **Recovery**, or sent to the Trash there once you are sure.
+6. Optional: right-click a folder and choose **What's in This Folder…** if it holds a project, samples or papers instead of family photos.
+
+Added photos since? **File → Check for New Files** looks through every folder you added.
 
 ## Cloud AI (optional)
 
-Open **Settings → AI Assistant**, pick Google Gemini or Anthropic Claude, and paste your API key. It is saved in the macOS Keychain.
+Choose **Set Up AI…** on the first screen or in **Help → Welcome Guide**. It shows where to get a Google Gemini or Anthropic Claude key, checks it and saves it in the macOS Keychain. Everything can be changed later in **Settings → AI Assistant**.
+
+You can add several Claude keys, name them, and limit what each may spend in a day. When one is rate limited, out of credit or at its limit, Keepwise carries on with the next. **AI Usage** shows files checked, tokens and cost by day, key and model. Costs are worked out from published prices, so your invoice may differ slightly.
 
 If you build from source, you can also add keys from the terminal (they never appear in shell history):
 
@@ -130,7 +151,7 @@ bin/keepwise move --to /Volumes/Spare/Cleanup --verdict junk
 bin/keepwise undo /Volumes/Spare/Cleanup/keepwise-moves-….jsonl
 ```
 
-Run `bin/keepwise` with no arguments for every command.
+Run `bin/keepwise help` for every command.
 
 ## MCP server
 

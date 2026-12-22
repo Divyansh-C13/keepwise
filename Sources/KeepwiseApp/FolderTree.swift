@@ -29,14 +29,30 @@ struct FolderNode: Identifiable, Equatable {
         nodes.flatMap { n in (n.hasFiles ? [n] : []) + flatten(n.children) }
     }
 
+    /// This folder without the unticked folders inside it, so its numbers match what the page below shows.
+    func ticked(hiding hidden: [String]) -> FolderNode {
+        guard hidden.contains(where: { FolderScope.isInside($0, path) }) else { return self }
+        var n = self
+        func add(_ c: FolderNode, _ sign: Int) {
+            n.files += sign * c.files; n.bytes += Int64(sign) * c.bytes; n.toDecide += sign * c.toDecide
+            n.newSinceReview += sign * c.newSinceReview; n.folders += sign * c.folders; n.reviewedFolders += sign * c.reviewedFolders
+        }
+        n.children = children.filter { c in !hidden.contains { FolderScope.isInside(c.path, $0) } }.map { $0.ticked(hiding: hidden) }
+        children.forEach { add($0, -1) }
+        n.children.forEach { add($0, 1) }
+        return n
+    }
+
     var isReviewed: Bool { folders > 0 && reviewedFolders == folders }
     var isPartlyReviewed: Bool { reviewedFolders > 0 && reviewedFolders < folders }
 
-    /// Icon for the row: a drive, your home folder, a phone backup, or a plain folder.
+    /// Icon for the row: what you said it's for, or else a drive, your home folder, a phone backup or a plain folder.
     var symbol = "folder"
+    /// What you said this very folder is for (not one above it).
+    var purpose: FolderPurpose?
 
     /// Builds the tree from per-folder numbers, one row per real folder: drive → folder → subfolder → …
-    static func build(_ stats: [FolderStat], reviews: [String: FolderReview], added: Set<String> = []) -> [FolderNode] {
+    static func build(_ stats: [FolderStat], reviews: [String: FolderReview], added: Set<String> = [], notes: FolderNotes = FolderNotes()) -> [FolderNode] {
         guard !stats.isEmpty else { return [] }
         final class Trie {
             var kids: [String: Trie] = [:]
@@ -75,7 +91,9 @@ struct FolderNode: Identifiable, Equatable {
         }
         func node(_ t: Trie, path: String, label: String, symbol: String, isRoot: Bool) -> FolderNode {
             var n = FolderNode(path: path, label: label)
-            n.symbol = symbol
+            n.purpose = notes[path]?.purpose
+            // A drive still looks like a drive.
+            n.symbol = isRoot ? symbol : n.purpose?.symbol ?? symbol
             n.children = t.kids.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
                 .map { node(t.kids[$0]!, path: path == "/" ? "/" + $0 : path + "/" + $0, label: $0, symbol: icon($0), isRoot: false) }
             if let s = t.stat {
@@ -90,7 +108,7 @@ struct FolderNode: Identifiable, Equatable {
             }
             // Collapse empty single-child intermediate folders into joined path segments (e.g. "Archive / 2024 / Photos"),
             // while preserving root nodes (such as volume roots and Home) and explicitly added folders.
-            if !isRoot, !n.hasFiles, n.children.count == 1, !added.contains(n.path), var only = n.children.first {
+            if !isRoot, !n.hasFiles, n.children.count == 1, !added.contains(n.path), notes[n.path] == nil, var only = n.children.first {
                 only.label = n.label + " / " + only.label
                 return only
             }
@@ -154,7 +172,7 @@ struct FolderTreeSection: View {
                 Image(systemName: "square.stack.3d.up").foregroundStyle(Theme.indigo).frame(width: 20)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(store.hiddenFolders.isEmpty ? "All folders" : "All ticked folders").font(.system(size: Theme.sz(13)))
-                    Text("\(done) of \(total) reviewed").font(.system(size: Theme.sz(11))).foregroundStyle(.secondary)
+                    if done > 0 { Text("\(done) of \(total) folders reviewed").font(.system(size: Theme.sz(11))).foregroundStyle(.secondary) }
                 }
                 Spacer(minLength: 4)
             }
@@ -254,12 +272,14 @@ struct FolderRow: View {
             .buttonStyle(.plain)
             .opacity(tick == .off ? 0.45 : 1)
             .help(helpText)
-            .accessibilityLabel("\(node.label), \(node.files.fileCountText)\(node.isReviewed ? ", reviewed" : "")\(node.toDecide > 0 ? ", \(node.toDecide) still to decide" : "")")
+            .accessibilityLabel("\(node.label), \(node.files.fileCountText)\(node.isReviewed ? ", reviewed" : "")\(node.toDecide > 0 ? ", \(node.toDecide.formatted()) to review" : "")")
             .accessibilityHint("Shows only this folder")
         }
         .contextMenu {
             Button("Show Only This Folder") { store.scopeFolder = node.path }
             Button(tick == .off ? "Tick (Show This Folder)" : "Untick (Hide This Folder)") { store.toggleFolderTick(node.path) }
+            Divider()
+            Button("What’s in This Folder…") { store.describing = FolderNoteRequest(path: node.path) }
             Divider()
             if node.isReviewed {
                 Button("Mark as Not Reviewed") { store.unmarkFolderReviewed(node.path) }
@@ -276,6 +296,8 @@ struct FolderRow: View {
                 }
             }
             Divider()
+            Button("Check for New Files") { store.jobs?.checkForNewFiles(in: node.path, store: store) }
+                .disabled(offline || store.jobs?.running == true)
             Button("Show in Finder") { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: node.path) }
                 .disabled(offline)
             Divider()
@@ -319,18 +341,11 @@ struct FolderRow: View {
                 .background(Color.secondary.opacity(0.18), in: Capsule()).foregroundStyle(.secondary)
                 .help("This drive isn't plugged in. Keepwise keeps everything it knew about it.")
         }
-        // An open folder's subfolders show their own numbers, so only closed folders and last-level ones add the
-        // still-to-decide count.
-        if open {
-        } else if node.newSinceReview > 0 {
+        // An open folder's subfolders show their own numbers.
+        if !open && node.newSinceReview > 0 {
             Text("\(node.newSinceReview) new").font(.system(size: Theme.sz(10.5), weight: .semibold))
                 .padding(.horizontal, 6).padding(.vertical, 1)
                 .background(Theme.indigo.opacity(0.2), in: Capsule()).foregroundStyle(Theme.indigo)
-        } else if node.toDecide > 0 && !node.isReviewed {
-            Text("\(node.toDecide)").font(.system(size: Theme.sz(10.5), weight: .semibold).monospacedDigit())
-                .padding(.horizontal, 6).padding(.vertical, 1)
-                .background(Theme.marigold.opacity(0.2), in: Capsule()).foregroundStyle(Theme.marigold)
-                .help("\(node.toDecide.fileCountText) still to decide")
         }
         Text(node.files.formatted()).font(.system(size: Theme.sz(11.5)).monospacedDigit()).foregroundStyle(.secondary)
     }
@@ -352,7 +367,9 @@ struct FolderRow: View {
 
     private var helpText: String {
         var s = node.path + "\n\(node.files.fileCountText)"
-        if node.toDecide > 0 { s += ", \(node.toDecide) still to decide" }
+        if let p = store.folderNotes.purpose(of: node.path) { s += "\n\(p.title)" }
+        if let about = store.folderNotes.about(node.path) { s += "\n“\(about)”" }
+        if node.toDecide > 0 { s += ", \(node.toDecide.formatted()) to review" }
         if node.isReviewed, let d = node.lastReviewed { s += "\nReviewed \(FolderScopeBanner.day(d))" }
         else if node.isPartlyReviewed { s += "\n\(node.reviewedFolders) of \(node.folders) folders reviewed" }
         if node.newSinceReview > 0 { s += "\n\(node.newSinceReview) new since you reviewed it" }
@@ -377,7 +394,8 @@ struct FolderScopeBanner: View {
 
     var body: some View {
         if let scope = store.scopeFolder {
-            let node = FolderNode.find(scope, in: store.folderTree)
+            let node = FolderNode.find(scope, in: store.folderTree)?
+                .ticked(hiding: store.folderSelection.hiddenFolders(offline: store.offlineDrives, within: scope))
             let reviewed = node?.isReviewed == true && node?.newSinceReview == 0
             VStack(alignment: .leading, spacing: 8) {
             pathTrail(scope)
@@ -399,11 +417,11 @@ struct FolderScopeBanner: View {
             .background((reviewed ? Theme.leaf : Theme.indigo).opacity(0.10))
             .overlay(alignment: .bottom) { Rectangle().fill(Theme.hairline).frame(height: 1) }
             .confirmationDialog(dialogTitle(node), isPresented: $confirming) {
-                Button("Mark Reviewed and Keep Undecided Review Items") { store.markFolderReviewed(scope, keepRest: true) }
-                Button("Mark Reviewed, Leave Suggestions As They Are") { store.markFolderReviewed(scope, keepRest: false) }
+                Button("Keep the Rest and Mark Reviewed") { store.markFolderReviewed(scope, keepRest: true) }
+                Button("Only Mark Reviewed") { store.markFolderReviewed(scope, keepRest: false) }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Only ticked, connected folders are included. The first option keeps undecided review suggestions. Existing choices and cleanup suggestions stay unchanged. Nothing moves.")
+                Text("Keep the rest if you’re happy with this folder: anything suggested for cleanup stays suggested, and your own choices don’t change. No files move.")
             }
         }
     }
@@ -418,6 +436,7 @@ struct FolderScopeBanner: View {
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 Text(subtitle(node, reviewed: reviewed)).font(.system(size: Theme.sz(12))).foregroundStyle(.secondary)
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                FolderNoteLine(folder: scope).padding(.top, 2)
             }
             .help(scope)
         }
@@ -441,7 +460,7 @@ struct FolderScopeBanner: View {
             Button {
                 if (node?.toDecide ?? 0) > 0 { confirming = true } else { store.markFolderReviewed(scope, keepRest: false) }
             } label: { Label("Mark Folder Reviewed", systemImage: "checkmark.circle") }
-            .buttonStyle(.borderedProminent).tint(Theme.leaf)
+            .mainButton(Verdict.keep.buttonFill)
             .help("You've been through this folder (and its subfolders). Keepwise remembers it.")
         }
         Button { store.goToNextFolder() } label: { Label("Next Folder", systemImage: "arrow.right.circle") }
@@ -498,15 +517,15 @@ struct FolderScopeBanner: View {
     }
 
     private func dialogTitle(_ n: FolderNode?) -> String {
-        "\((n?.toDecide ?? 0).fileCountText) in this folder still to decide"
+        "\((n?.toDecide ?? 0).fileCountText) in “\(n?.label ?? "this folder")” \(n?.toDecide == 1 ? "is" : "are") still to review"
     }
 
     private func subtitle(_ n: FolderNode?, reviewed: Bool) -> String {
         guard let n else { return "Folder" }
         var parts = [n.files.fileCountText, n.bytes.bytesText]
         if reviewed, let d = n.lastReviewed { parts.append("reviewed \(Self.day(d))") }
-        else if n.toDecide > 0 { parts.append("\(n.toDecide) to decide") }
-        else { parts.append("nothing left to decide") }
+        else if n.toDecide > 0 { parts.append("\(n.toDecide.formatted()) to review") }
+        else { parts.append("nothing left to review") }
         if n.isPartlyReviewed { parts.append("\(n.reviewedFolders) of \(n.folders) subfolders reviewed") }
         if n.newSinceReview > 0 { parts.append("\(n.newSinceReview) new since review") }
         return parts.joined(separator: " · ")

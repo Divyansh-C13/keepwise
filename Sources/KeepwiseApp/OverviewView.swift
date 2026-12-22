@@ -15,6 +15,8 @@ struct OverviewView: View {
     @State private var data = OverviewData()
     @State private var cards: [CleanupCard] = []
     @State private var noticed: [Learning.Suggestion] = []
+    /// Nil until counted (when Library details is opened).
+    @State private var cameraCounts: (list: [(String, Int)], sampled: Bool)?
     @State private var width: CGFloat = 900
     private var wide: Bool { width > 820 && Theme.scale <= 1.5 }
 
@@ -23,17 +25,17 @@ struct OverviewView: View {
             VStack(alignment: .leading, spacing: 30) {
                 statement
                 if !cards.isEmpty { CleanupDeck(cards: cards, wide: wide) }
-                if !simple && !data.best.isEmpty { bestMoments }
+                if !simple && data.best.count >= 5 { bestMoments }
                 if !simple && !noticed.isEmpty { NoticedCard(suggestions: noticed) }
-                DisclosureGroup(isExpanded: $statistics) {
+                if store.facetsVersion > 0 { DisclosureGroup(isExpanded: $statistics) {
                     VStack(alignment: .leading, spacing: 18) {
                         SortingBar(height: 10)
                         if goal == 0 { GoalRow() }
-                        if simple && !data.best.isEmpty { bestMoments }
+                        if simple && data.best.count >= 5 { bestMoments }
                         let row = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 18)) : AnyLayout(VStackLayout(spacing: 18))
                         row {
                             panel("Over the years") { yearsChart }
-                            panel("What's in them") { categories }
+                            if !data.categories.isEmpty { panel("What's in them") { categories } }
                         }
                         row {
                             if !store.config.localOnly { panel("Where they were taken") { places } }
@@ -47,54 +49,92 @@ struct OverviewView: View {
                 } label: {
                     Text("Library details").font(Theme.caption(16, weight: .semibold))
                 }
+                .task(id: OverviewKey(ready: statistics, facetsVersion: store.facetsVersion, scopeFolder: store.scopeFolder)) { await loadCameras() } }
             }
             .padding(28)
             .frame(maxWidth: 1180, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         }
         .background(Theme.lightbox)
+        .opensFromTitle()
         // Loaded on the reader's own connection; the page never waits on the database.
         // Keyed on the counts (not every refresh), so a running scan doesn't reload the page every few seconds for nothing.
+        // Coming back to Home shows what it had at once; only a change in the library works it out again.
+        .onAppear {
+            guard let last = store.homePage, last.key.scopeFolder == store.scopeFolder else { return }
+            data = last.data; cards = last.cards; noticed = last.noticed
+        }
         .task(id: OverviewKey(ready: store.facetsVersion > 0, facetsVersion: store.facetsVersion, scopeFolder: store.scopeFolder)) {
             guard store.facetsVersion > 0 else { return }   // counts first; this follows
-            let reader = store.reader, facets = store.facets, units = store.units
+            let key = OverviewKey(ready: true, facetsVersion: store.facetsVersion, scopeFolder: store.scopeFolder)
+            guard store.homePage?.key != key else { return }
+            let reader = store.counter, facets = store.facets, units = store.units
             async let d = reader.overview()
             async let c = reader.cleanupCards(facets, units: units)
             let (dd, cc) = await (d, c)
+            guard !Task.isCancelled else { return }
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { data = dd; cards = cc }
             let n = await reader.suggestions()
+            guard !Task.isCancelled else { return }
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { noticed = n }
+            store.homePage = HomePage(key: key, data: dd, cards: cc, noticed: n)
         }
+    }
+
+    /// Camera models take a few seconds on a big library, so only once Library details is open.
+    private func loadCameras() async {
+        guard statistics, store.facetsVersion > 0 else { return }
+        let found = await store.counter.cameras()
+        if !Task.isCancelled { cameraCounts = found }
     }
 
     private var statement: some View {
         let copies = store.counts[.verdict(.duplicate), default: 0]
         let remaining = store.facets.toReview
+        let clear = (files: store.counts[.safeToClear, default: 0], bytes: store.facets.bytes[.safeToClear, default: 0])
+        let similar = store.counts[.nearDuplicates, default: 0]
+        let found = (copies > 0 ? [copies == 1 ? "1 exact copy" : "\(copies.formatted()) exact copies"] : [])
+            + (similar > 0 ? ["\(similar.formatted()) similar \(similar == 1 ? "shot" : "shots")"] : [])
+        let later = store.counts[.postponed, default: 0]
+        let ready = store.facetsVersion > 0
+        let title = !ready ? (store.preparingLibrary ? "Getting your library ready" : "Opening your library")
+            : remaining == 0 ? "You're all caught up"
+            : clear.bytes >= 10_000_000 ? "\(clear.bytes.bytesText) you could free up"
+            : "\(remaining.fileCountText) to review"
+        let detail = !ready ? (store.preparingLibrary ? "This happens once after an update and can take a minute on a slow disk." : "")
+            : remaining == 0 ? (later > 0 ? "\(later.fileCountText) \(later == 1 ? "is" : "are") waiting under Decide Later." : store.scopeFolder != nil ? "Nothing in this folder is waiting for a decision. Next Folder takes you to one that is." : "Nothing in this library is waiting for a decision. Add another folder to go on.")
+            : clear.files > 0 ? "\(clear.files.fileCountText) of \(store.totalCount.formatted()) \(clear.files == 1 ? "looks" : "look") ready for cleanup. You decide on each one, and nothing moves until you say so."
+            : (found.isEmpty ? "" : "Keepwise found \(found.formatted(.list(type: .and))). ") + "Reviewing only labels files. Nothing moves until you say so."
         return VStack(alignment: .leading, spacing: 14) {
             ViewThatFits(in: .horizontal) {
                 HStack {
-                    Text(store.totalCount.fileCountText).font(Theme.caption(32, weight: .bold))
+                    Text(title).font(Theme.caption(32, weight: .bold)).contentTransition(.opacity)
                     Spacer(minLength: 8)
                     if store.config.localOnly {
                         Label("Local Only", systemImage: "lock.shield").font(Theme.label).foregroundStyle(Theme.leaf)
                     }
                 }
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(store.totalCount.fileCountText).font(Theme.caption(32, weight: .bold))
+                    Text(title).font(Theme.caption(32, weight: .bold))
                     if store.config.localOnly {
                         Label("Local Only", systemImage: "lock.shield").font(Theme.label).foregroundStyle(Theme.leaf)
                     }
                 }
             }
-            Text(remaining == 0 ? "All available files have a choice." :
-                 "\(remaining.fileCountText) awaiting your choice. Reviewing won’t move anything.")
-                .font(.system(size: Theme.sz(15))).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 18) { actions(remaining, copies) }
-                VStack(alignment: .leading, spacing: 12) { actions(remaining, copies) }
+            if !detail.isEmpty {
+                Text(detail)
+                    .font(.system(size: Theme.sz(15))).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            if goal > 0 { GoalRow() }
+            if ready {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 18) { actions(remaining, copies) }
+                    VStack(alignment: .leading, spacing: 12) { actions(remaining, copies) }
+                }
+                if goal > 0 { GoalRow() }
+            } else {
+                ProgressView().progressViewStyle(.linear).tint(Theme.indigo).frame(maxWidth: 320)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -119,26 +159,32 @@ struct OverviewView: View {
 
     // MARK: best moments mosaic
 
+    private var bestTitle: String { data.bestAreKept ? "Best moments" : "From your library" }
+    private var bestSubtitle: String { data.bestAreKept ? "highlights of what you're keeping" : "a few of your best photos so far" }
+    private var bestLink: some View {
+        Button(data.bestAreKept ? "Show all kept" : "See all files") { store.filter = data.bestAreKept ? .verdict(.keep) : .all }.buttonStyle(.link)
+    }
+
     private var bestMoments: some View {
         VStack(alignment: .leading, spacing: 10) {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("Best moments").font(Theme.caption(19))
-                    Text("highlights from your collection").font(.system(size: Theme.sz(12))).foregroundStyle(.secondary)
+                    Text(bestTitle).font(Theme.caption(19))
+                    Text(bestSubtitle).font(.system(size: Theme.sz(12))).foregroundStyle(.secondary)
                     Spacer(minLength: 8)
-                    Button("Show all kept") { store.filter = .verdict(.keep) }.buttonStyle(.link)
+                    bestLink
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Best moments").font(Theme.caption(19))
+                    Text(bestTitle).font(Theme.caption(19))
                     FlowLayout(spacing: 10) {
-                        Text("highlights from your collection").font(.system(size: Theme.sz(12))).foregroundStyle(.secondary)
-                        Button("Show all kept") { store.filter = .verdict(.keep) }.buttonStyle(.link)
+                        Text(bestSubtitle).font(.system(size: Theme.sz(12))).foregroundStyle(.secondary)
+                        bestLink
                     }
                 }
             }
             let best = data.best
             GeometryReader { g in
-                let cols = g.size.width > 900 ? 3 : 2
+                let cols = g.size.width > 900 && best.count >= 7 ? 3 : 2
                 HStack(spacing: 4) {
                     if let first = best.first { MosaicTile(item: first).frame(width: g.size.width * (cols == 3 ? 0.42 : 0.5)) }
                     VStack(spacing: 4) {
@@ -170,27 +216,50 @@ struct OverviewView: View {
             Text("No dated photos or files yet.").font(.system(size: Theme.sz(12))).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, minHeight: 120, alignment: .leading)
         } else {
-            let distinctYears = Array(Set(data.years.map(\.year))).sorted()
+            let perYear = Dictionary(data.years.map { ($0.year, $0.count) }, uniquingKeysWith: +)
+            let years = perYear.keys.sorted()
+            let few = years.count <= 12
             VStack(alignment: .leading, spacing: 8) {
                 Chart(data.years) { row in
                     BarMark(x: .value("Year", row.year), y: .value("Files", row.count))
                         .foregroundStyle(by: .value("Suggestion", row.verdict))
                         .cornerRadius(2)
                 }
-                .chartForegroundStyleScale(domain: Verdict.sortOrder.map(\.displayName) + ["No suggestion yet"],
+                .chartForegroundStyleScale(domain: Verdict.sortOrder.map(\.suggestionName) + ["No suggestion"],
                                            range: Verdict.sortOrder.map(\.color) + [Color.secondary.opacity(0.35)])
                 .chartLegend(.hidden)
-                .chartXAxis { AxisMarks { _ in AxisValueLabel() } }
+                .chartXAxis(few ? .hidden : .automatic)
+                .chartYAxis(few ? .hidden : .automatic)
+                .chartOverlay { chart in
+                    GeometryReader { g in
+                        Rectangle().fill(.clear).contentShape(Rectangle())
+                            .onTapGesture { p in
+                                guard let area = chart.plotFrame.map({ g[$0] }), let y: String = chart.value(atX: p.x - area.minX) else { return }
+                                filterYear(y)
+                            }
+                    }
+                }
                 .frame(height: 175)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(distinctYears, id: \.self) { yr in
-                            Button(yr) { filterYear(yr) }
-                                .buttonStyle(.bordered)
-                                .font(.system(size: Theme.sz(12)))
-                                .help("Show files from \(yr)")
+                if few {
+                    // The years are the axis and the way in: one row, under its own bar.
+                    HStack(alignment: .top, spacing: 0) {
+                        ForEach(years, id: \.self) { y in
+                            Button { filterYear(y) } label: {
+                                VStack(spacing: 1) {
+                                    Text(y).font(.system(size: Theme.sz(12), weight: .medium))
+                                    Text((perYear[y] ?? 0).formatted()).font(Theme.data).foregroundStyle(.secondary)
+                                }
+                                .lineLimit(1).minimumScaleFactor(0.7)
+                                .frame(maxWidth: .infinity).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help("Show files from \(y)")
+                            .accessibilityLabel("\(y), \((perYear[y] ?? 0).fileCountText)")
                         }
                     }
+                } else {
+                    Menu("Show a Year") { ForEach(years.reversed(), id: \.self) { y in Button(y) { filterYear(y) } } }
+                        .fixedSize()
                 }
             }
         }
@@ -264,7 +333,7 @@ struct OverviewView: View {
                                 if let full = pin.fullPlace { store.filter = .place(full) }
                                 else { store.filter = .located }
                             } label: {
-                                Circle().fill(Theme.indigo.opacity(0.88))
+                                Circle().fill(Theme.indigoFill)
                                     .frame(width: 16 + min(26, Double(pin.count) * 0.8), height: 16 + min(26, Double(pin.count) * 0.8))
                                     .overlay(Text("\(pin.count)").font(.system(size: Theme.sz(10), weight: .bold)).foregroundStyle(.white))
                                     .overlay(Circle().strokeBorder(.white, lineWidth: 1.5))
@@ -294,7 +363,8 @@ struct OverviewView: View {
 
     private var cameras: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(data.cameras.prefix(6), id: \.0) { name, n in
+            ForEach(cameraCounts?.list ?? [], id: \.0) { model, n in
+                let name = OverviewData.cameraName(model)
                 Button {
                     store.search = name
                     store.filter = .all
@@ -302,14 +372,16 @@ struct OverviewView: View {
                     HStack {
                         Text(name).font(.system(size: Theme.sz(12.5))).lineLimit(1)
                         Spacer()
-                        Text((data.camerasSampled ? "≈ " : "") + n.formatted()).font(Theme.data).foregroundStyle(.secondary)
+                        Text((cameraCounts?.sampled == true ? "≈ " : "") + n.formatted()).font(Theme.data).foregroundStyle(.secondary)
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help("Search photos taken with \(name)")
             }
-            if data.cameras.isEmpty {
+            if cameraCounts == nil {
+                ProgressView().controlSize(.small).accessibilityLabel("Counting cameras")
+            } else if cameraCounts?.list.isEmpty == true {
                 Text("No camera details yet.").font(.system(size: Theme.sz(12))).foregroundStyle(.secondary)
             }
         }
@@ -389,61 +461,66 @@ struct OverviewData {
         let name: String; let fullPlace: String?; let coordinate: CLLocationCoordinate2D; let count: Int
     }
     var best: [MediaItem] = []
+    /// Highlights of what you or the AI kept; before there are enough of those, good-looking photos from anywhere in the library.
+    var bestAreKept = true
     var years: [YearRow] = []
     var categories: [(String, Int)] = []
     var pins: [Pin] = []
-    var cameras: [(String, Int)] = []
-    /// Large libraries: camera counts are estimated from a sample of photos.
-    var camerasSampled = false
     var whatsappKept = 0
     var span: String?
 
-    /// Every query here is answered from an index or a small sample, so the page loads quickly at any size.
-    static func load(_ db: Database) -> OverviewData {
+    /// Everything here comes from the list index, so the page loads quickly at any size.
+    static func load(_ db: Database, scope: String? = nil) -> OverviewData {
         var d = OverviewData()
         let iso = ISO8601DateFormatter()
         func ints(_ sql: String) -> [Int64] { ((try? db.query(sql)) ?? []).compactMap { $0["id"] as? Int64 } }
         func evenly(_ ids: [Int64], _ n: Int) -> [Int64] {
             ids.count <= n ? ids : stride(from: 0, to: ids.count, by: max(1, ids.count / n)).map { ids[$0] }
         }
-        // Best moments: candidates are the most keepable by score plus an even sample of everything kept
-        // (row ids straight off the covering index), then ranked on quality.
-        let kept = "verdict='keep' AND sensitive IS NULL AND exact_dup_of IS NULL AND \(LibraryFilter.inPlace)"
-        let candidates = Set(ints("SELECT rowid id FROM media WHERE \(kept) AND keep_p IS NOT NULL ORDER BY keep_p DESC LIMIT 400")
-                             + evenly(ints("SELECT rowid id FROM media WHERE \(kept)"), 1000))
-        let rows = candidates.isEmpty ? [] : ((try? db.query("""
+        // Best moments: the sharpest, most keepable photos of everything kept. Samples and client work aren't yours
+        // to remember, unless you're looking at that very folder.
+        let personal = (try? db.folderNotes())?.personalCondition(viewing: scope) ?? "1=1"
+        func photos(_ which: String) -> [[String: Any]] { (try? db.query("""
             SELECT path, filename, kind, verdict, title, best_date, place, ai_keep, ai_category, whatsapp, screenshot, near_dup_group, sha256
-            FROM media WHERE rowid IN (\(candidates.map(String.init).joined(separator: ","))) AND kind='photo'
+            FROM listing WHERE \(which) AND \(personal) AND kind='photo' AND sensitive IS NULL AND exact_dup_of IS NULL AND \(LibraryFilter.inPlace)
             ORDER BY (COALESCE(ai_keep,0) * (1 + COALESCE(ai_quality,2)) + COALESCE(aesthetic,0)) DESC LIMIT 60
-            """)) ?? [])
+            """)) ?? [] }
+        var rows = photos("verdict='keep'")
+        if rows.count < 5 {
+            d.bestAreKept = false
+            rows = photos("(verdict IS NULL OR verdict IN ('keep','review')) AND COALESCE(issues,'')='' AND COALESCE(screenshot,0) < 0.5")
+        }
         // Prefer variety: at most two photos from the same day.
-        var perDay: [String: Int] = [:]
-        for r in rows {
-            let day = String((r["best_date"] as? String ?? "").prefix(10))
-            if perDay[day, default: 0] >= 2 { continue }
-            perDay[day, default: 0] += 1
+        var perDay: [String: Int] = [:], more: [[String: Any]] = []
+        func add(_ r: [String: Any]) {
             d.best.append(MediaItem(
                 path: r["path"] as! String, filename: r["filename"] as? String ?? "", kind: .photo,
-                verdict: .keep, title: r["title"] as? String, date: (r["best_date"] as? String).flatMap { iso.date(from: $0) },
+                verdict: (r["verdict"] as? String).flatMap(Verdict.init(rawValue:)), title: r["title"] as? String, date: (r["best_date"] as? String).flatMap { iso.date(from: $0) },
                 place: r["place"] as? String, keep: r["ai_keep"] as? Double, category: r["ai_category"] as? String,
                 whatsapp: r["whatsapp"] as? Double ?? 0, screenshot: 0, nearGroup: nil, sha: r["sha256"] as? String ?? ""))
-            if d.best.count == 9 { break }
         }
-        // Years × verdict, off media_verdict(verdict, best_date). Exact copies already carry verdict 'duplicate'.
+        for r in rows where d.best.count < 9 {
+            let day = String((r["best_date"] as? String ?? "").prefix(10))
+            if perDay[day, default: 0] >= 2 { more.append(r); continue }
+            perDay[day, default: 0] += 1
+            add(r)
+        }
+        for r in more.prefix(max(0, 7 - d.best.count)) { add(r) }
+        // Years × verdict. Exact copies already carry verdict 'duplicate'.
         for r in (try? db.query("""
             SELECT substr(best_date,1,4) y, COALESCE(verdict,'none') v, COUNT(*) n
-            FROM media WHERE best_date IS NOT NULL GROUP BY y, v ORDER BY y
+            FROM listing WHERE best_date IS NOT NULL GROUP BY y, v ORDER BY y
             """)) ?? [] {
-            let v = (r["v"] as? String).flatMap(Verdict.init(rawValue:))?.displayName ?? "No suggestion yet"
+            let v = (r["v"] as? String).flatMap(Verdict.init(rawValue:))?.displayName ?? "No suggestion"
             d.years.append(YearRow(year: r["y"] as? String ?? "?", verdict: v, count: Int(r["n"] as? Int64 ?? 0)))
         }
         if let a = d.years.first?.year, let b = d.years.last?.year { d.span = a == b ? a : "\(a) to \(b)" }
-        d.categories = ((try? db.query("SELECT ai_category c, COUNT(*) n FROM media WHERE ai_category IS NOT NULL GROUP BY c ORDER BY n DESC")) ?? [])
+        d.categories = ((try? db.query("SELECT ai_category c, COUNT(*) n FROM listing WHERE ai_category IS NOT NULL GROUP BY c ORDER BY n DESC")) ?? [])
             .compactMap { r in (r["c"] as? String).map { ($0, Int(r["n"] as? Int64 ?? 0)) } }
-        // Map pins: one per place (counted off the covering index), positioned by one photo from each.
-        let byPlace = (try? db.query("SELECT place p, COUNT(*) n, MIN(rowid) r FROM media WHERE place IS NOT NULL GROUP BY place ORDER BY n DESC LIMIT 300")) ?? []
+        // Map pins: one per place , positioned by one photo from each.
+        let byPlace = (try? db.query("SELECT place p, COUNT(*) n, MIN(rowid) r FROM listing WHERE place IS NOT NULL GROUP BY place ORDER BY n DESC LIMIT 300")) ?? []
         if !byPlace.isEmpty {
-            let coords = Dictionary(((try? db.query("SELECT rowid id, lat, lon FROM media WHERE rowid IN (\(byPlace.compactMap { $0["r"] as? Int64 }.map(String.init).joined(separator: ",")))")) ?? [])
+            let coords = Dictionary(((try? db.query("SELECT rowid id, lat, lon FROM listing WHERE rowid IN (\(byPlace.compactMap { $0["r"] as? Int64 }.map(String.init).joined(separator: ",")))")) ?? [])
                 .compactMap { r -> (Int64, (Double, Double))? in
                     guard let id = r["id"] as? Int64, let la = r["lat"] as? Double, let lo = r["lon"] as? Double else { return nil }
                     return (id, (la, lo))
@@ -455,35 +532,19 @@ struct OverviewData {
             }
         } else {
             // Not geocoded yet: cluster a sample of located files.
-            let ids = evenly(ints("SELECT rowid id FROM media WHERE lat IS NOT NULL"), 3000)
+            let ids = evenly(ints("SELECT rowid id FROM listing WHERE lat IS NOT NULL"), 3000)
             if !ids.isEmpty {
-                let scale = max(1, ((try? db.query("SELECT COUNT(*) n FROM media WHERE lat IS NOT NULL").first?["n"] as? Int64) ?? 1) / Int64(ids.count))
+                let scale = max(1, ((try? db.query("SELECT COUNT(*) n FROM listing WHERE lat IS NOT NULL").first?["n"] as? Int64) ?? 1) / Int64(ids.count))
                 d.pins = ((try? db.query("""
-                    SELECT ROUND(lat,2) la, ROUND(lon,2) lo, COUNT(*) n FROM media WHERE rowid IN (\(ids.map(String.init).joined(separator: ","))) GROUP BY la, lo
+                    SELECT ROUND(lat,2) la, ROUND(lon,2) lo, COUNT(*) n FROM listing WHERE rowid IN (\(ids.map(String.init).joined(separator: ","))) GROUP BY la, lo
                     """)) ?? []).compactMap { r in
                     guard let la = r["la"] as? Double, let lo = r["lo"] as? Double else { return nil }
                     return Pin(name: "", fullPlace: nil, coordinate: .init(latitude: la, longitude: lo), count: Int((r["n"] as? Int64 ?? 0) * scale))
                 }
             }
         }
-        (d.cameras, d.camerasSampled) = cameras(db)
-        d.whatsappKept = Int((try? db.query("SELECT COUNT(*) n FROM media WHERE whatsapp>=0.5 AND verdict='keep'").first?["n"] as? Int64) ?? 0)
+        d.whatsappKept = Int((try? db.query("SELECT COUNT(*) n FROM listing WHERE whatsapp>=0.5 AND verdict='keep'").first?["n"] as? Int64) ?? 0)
         return d
-    }
-
-    /// Camera models live only in the record JSON. Instead of decoding every record, read up to 3,000 evenly spaced
-    /// photos (row ids come off the kind index) and scale the counts up.
-    static func cameras(_ db: Database) -> ([(String, Int)], Bool) {
-        let ids = ((try? db.query("SELECT rowid id FROM media WHERE kind='photo'")) ?? []).compactMap { $0["id"] as? Int64 }
-        guard !ids.isEmpty else { return ([], false) }
-        let step = max(1, ids.count / 3000)
-        let sample = stride(from: 0, to: ids.count, by: step).map { ids[$0] }
-        var counts: [String: Int] = [:]
-        for chunk in stride(from: 0, to: sample.count, by: 500).map({ Array(sample[$0..<min($0 + 500, sample.count)]) }) {
-            let rows = (try? db.query("SELECT TRIM(COALESCE(json_extract(record,'$.camera.model'),'')) m FROM media WHERE rowid IN (\(chunk.map(String.init).joined(separator: ",")))")) ?? []
-            for r in rows { if let m = r["m"] as? String, !m.isEmpty { counts[m, default: 0] += step } }
-        }
-        return (counts.sorted { $0.value > $1.value }.prefix(6).map { (cameraName($0.key), $0.value) }, step > 1)
     }
 
     /// Friendly names for common camera model codes.
@@ -503,6 +564,11 @@ struct CleanupDeck: View {
     let cards: [CleanupCard]
     let wide: Bool
     @State private var showAll = false
+    @State private var columns = 2
+
+    private var cardWidth: CGFloat { min(360, Theme.sz(243)) }
+    /// Whole rows, so the short list never ends in a gap: 3 in one or three columns, 4 in two or four.
+    private var firstFew: Int { columns == 2 ? 4 : max(3, columns) }
 
     var body: some View {
         let total = cards.first { $0.source == .safeToClear }?.bytes ?? 0
@@ -528,19 +594,25 @@ struct CleanupDeck: View {
                     }
                 }
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: min(360, Theme.sz(243))), spacing: 14)], spacing: 14) {
-                ForEach(showAll ? cards : Array(cards.prefix(3))) { CleanupCardView(card: $0) }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: cardWidth), spacing: 14)], spacing: 14) {
+                ForEach(showAll ? cards : Array(cards.prefix(firstFew))) { CleanupCardView(card: $0) }
             }
+            .onGeometryChange(for: Int.self) { max(1, Int(($0.size.width + 14) / (cardWidth + 14))) } action: { columns = $0 }
         }
     }
 
     @ViewBuilder private var toggleAllButton: some View {
-        if cards.count > 3 {
+        if cards.count > firstFew {
             Button(showAll ? "Show fewer" : "Show all \(cards.count)") {
                 withAnimation(reduceMotion ? nil : .snappy) { showAll.toggle() }
             }.buttonStyle(.link)
         }
     }
+}
+
+private extension CleanupCard {
+    /// Being big is no reason to let a file go, so those cards only open the list.
+    var offersMove: Bool { source != .issue(.largeVideo) && source != .issue(.largeFile) }
 }
 
 struct CleanupCardView: View {
@@ -574,15 +646,16 @@ struct CleanupCardView: View {
                 if card.samples.isEmpty { Color.clear.frame(height: 44) }
             }
             .frame(height: 44)
+            Spacer(minLength: 0)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
                     reviewButton
                     Spacer(minLength: 4)
-                    cleanupButton
+                    if card.offersMove { cleanupButton }
                 }
                 FlowLayout(spacing: 8) {
                     reviewButton
-                    cleanupButton
+                    if card.offersMove { cleanupButton }
                 }
             }
         }
@@ -650,7 +723,15 @@ struct SampleThumb: View {
     }
 }
 
-private struct OverviewKey: Equatable { let ready: Bool; let facetsVersion: Int; let scopeFolder: String? }
+struct OverviewKey: Equatable { let ready: Bool; let facetsVersion: Int; let scopeFolder: String? }
+
+/// What Home last showed.
+struct HomePage {
+    let key: OverviewKey
+    let data: OverviewData
+    let cards: [CleanupCard]
+    let noticed: [Learning.Suggestion]
+}
 
 /// "Keepwise noticed…": rules learned from your own choices, each one click (and one ⌘Z) away.
 struct NoticedCard: View {
@@ -733,7 +814,7 @@ private struct GoalRow: View {
                 }
             }
         }
-        .help("Each file you decide counts once per day. Review pauses at your goal, then offers another batch.")
+        .help("Each file you decide counts once per day. Review pauses at your goal, then offers more.")
         .task(id: store.facetsVersion) { done = await store.reader.reviewedToday() }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
             Task { done = await store.reader.reviewedToday() }

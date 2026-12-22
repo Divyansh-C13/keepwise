@@ -7,6 +7,7 @@ struct ContentView: View {
     @Environment(LibraryStore.self) private var store
     @Environment(JobRunner.self) private var jobs
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     @Environment(\.undoManager) private var undoManager
     @AppStorage("thumbSize") private var thumbSize: Double = 150
     struct ReviewSession: Identifiable {
@@ -21,6 +22,7 @@ struct ContentView: View {
     @State private var continueNextBatch = false
     @State private var nextBatchSize: Int?
     @AppStorage("dailyGoal") private var dailyGoal = 0
+    @AppStorage(SetupChoice.key) private var setupChoice = ""
     @AppStorage("simpleControls") private var simple = false
     @AppStorage("groupSimilar") private var groupSimilar = true
     @State private var preparingReview = false
@@ -41,55 +43,64 @@ struct ContentView: View {
         }
         let offline = store.offlineDrives
         let onDisk = FolderScope.literalCondition(folder: nil, hiding: Array(offline)) ?? "1=1"
-        query.extra = (together ? ScoreSQL.familyReview : (home ? ScoreSQL.homeReview : LibraryFilter.inPlace)) + " AND " + onDisk
+        query.extra = (together ? ScoreSQL.familyReview + " AND " + store.personalOnly : (home ? ScoreSQL.homeReview : LibraryFilter.inPlace)) + " AND " + onDisk
         preparingReview = true
         Task {
             defer { preparingReview = false }
             do {
-                let paths = try await store.reader.paths(query)
                 var length = batch
                 if dailyGoal > 0 && !together {
                     let done = await store.reader.reviewedToday()
                     let remaining = done >= dailyGoal ? dailyGoal : dailyGoal - done
                     length = min(length ?? remaining, remaining)
                 }
+                let (paths, start, following) = try await store.reader.reviewQueue(
+                    query, saved: together ? nil : store.reviewPath ?? store.selection.first, batch: length)
                 guard current == store.currentQuery, folder == store.scopeFolder, offline == store.offlineDrives, hidden == store.hiddenFolders, !store.reviewOpen else { return }
                 guard !paths.isEmpty else {
                     store.showToast(together ? "No available non-private photos in this folder." : "Nothing left to review here. Choose All Files to revisit decisions.")
                     return
                 }
-                let start = together ? 0 : ReviewPosition.start(paths, saved: store.reviewPath ?? store.selection.first)
-                let end = min(paths.count, start + (length ?? paths.count))
                 // Another sheet (Compare, Practice, the shortcut guide) would block this one, and its
                 // onDismiss would then never clear reviewOpen. The sheet's onAppear sets it instead.
                 guard store.comparison == nil, !showingPractice else { return }
-                if length != nil {
-                    session = ReviewSession(paths: Array(paths[start..<end]), start: 0, following: end < paths.count ? paths[end] : nil, together: together, requestedBatch: batch)
-                } else {
-                    session = ReviewSession(paths: paths, start: start, following: nil, together: together, requestedBatch: nil)
-                }
+                session = ReviewSession(paths: paths, start: start, following: following, together: together,
+                                        requestedBatch: length == nil ? nil : batch)
             } catch { store.lastError = error.localizedDescription }
         }
     }
-    @State private var confirmMove = false
-    @State private var moveSplit: LibraryActions.Partition?
-    @State private var moveSelection: (paths: [String], includeProtected: Bool)?
+    @State private var movePreview: MovePreview?
+    @State private var searching = false
+    @State private var roomy = true
+    @State private var moveChosen: (paths: [String], includeProtected: Bool, to: URL, split: LibraryActions.Partition)?
     @State private var cleanupSummary: CleanupSummary?
     @State private var dropTargeted = false
     @State private var columnVisibility = NavigationSplitViewVisibility.all
     /// The details panel on the right. Hide it with its ✕, the toolbar button or ⌥⌘I.
     @AppStorage("showInspector") private var showInspector = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Not on the People page (it has its own detail card), and on the Overview only once you click a photo there.
+    /// Only with something selected, so an empty panel never takes room from the photos. Not on the People page
+    /// (it has its own detail card).
     private var panelVisible: Bool {
-        guard showInspector else { return false }
-        switch store.filter {
-        case .peopleMap: return false
-        case .nearDuplicates where groupSimilar: return !store.selection.isEmpty
-        case .overview: return !store.selection.isEmpty
-        default: return true
+        showInspector && panelReady && !store.selection.isEmpty && store.filter != .peopleMap
+    }
+    /// The panel narrows the grid, so it waits until a double-click would be over: the second click must land on the same photo.
+    @State private var panelReady = false
+
+    private func toggleDetails() {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+            if panelVisible { showInspector = false; return }
+            showInspector = true
+            // Nothing selected yet: show the first file rather than nothing.
+            if store.selection.isEmpty, store.filter != .overview, let first = store.items.first?.path {
+                store.selection = [first]; store.anchor = first
+            }
         }
     }
+    private var canShowDetails: Bool {
+        store.filter != .peopleMap && (!store.selection.isEmpty || (store.filter != .overview && !store.items.isEmpty))
+    }
+    private var firstScanShowing: Bool { jobs.running && jobs.firstScan && (store.filter == .overview || store.totalCount == 0) }
 
     private var libraryLayout: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
@@ -104,16 +115,18 @@ struct ContentView: View {
             GeometryReader { geo in
             HStack(spacing: 0) {
             VStack(spacing: 0) {
-                if jobs.running || !jobs.title.isEmpty { JobBanner() }
+                if (jobs.running || !jobs.title.isEmpty) && !firstScanShowing { JobBanner() }
                 BackgroundWorkBanner()
                 DriveBanner()
                 FolderScopeBanner(onReviewTogether: { review(together: true) })
-                if store.totalCount == 0 && !store.loading && store.facetsVersion > 0 {
+                if firstScanShowing {
+                    ScanningView()
+                } else if store.totalCount == 0 && !store.loading && store.facetsVersion > 0 {
                     EmptyLibraryView(onScan: chooseFolder)
                 } else if store.filter == .overview {
                     OverviewView(preparing: preparingReview, startReview: { review(batch: 10) })
                 } else if store.filter == .peopleMap {
-                    PeopleView()
+                    PeopleView().opensFromTitle()
                 } else {
                     LibraryHeader(thumbSize: $thumbSize)
                     if store.items.isEmpty {
@@ -167,19 +180,39 @@ struct ContentView: View {
             if !showInspector { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showInspector = true } }
         }
         .onReceive(NotificationCenter.default.publisher(for: .toggleInspector)) { _ in
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showInspector.toggle() }
+            if canShowDetails { toggleDetails() }
         }
-        .searchable(text: $store.search, placement: .toolbar, prompt: "Search: beach, receipt, birthday, family…")
+        .onReceive(NotificationCenter.default.publisher(for: .findFiles)) { _ in if !store.isNew { searching = true } }
+        .onReceive(NotificationCenter.default.publisher(for: .openAISettings)) { _ in SettingsTab.ai.choose(); openSettings() }
+        .searchable(text: $store.search, isPresented: $searching, placement: .toolbar, prompt: "Search: beach, receipt, birthday, family…")
         .onChange(of: store.search) {
-            if !store.search.isEmpty && (store.filter == .overview || store.filter == .peopleMap) { store.filter = .all }
+            if !store.search.isEmpty && isPage { store.filter = .all }
         }
-        .tint(Theme.indigo)
+        // Home and People have nothing to search in: a word left in the box there would look like a broken search.
+        .onChange(of: store.filter) { if isPage, !store.search.isEmpty { store.search = "" } }
+        .appTint()
         .toolbar { toolbar }
+        .toolbar(removing: .title)   // the sidebar says where you are; the buttons need the room
+        .onGeometryChange(for: Bool.self) { $0.size.width >= 1000 } action: { roomy = $0 }
         .onAppear { store.jobs = jobs; jobs.store = store; store.undoManager = undoManager; AppDelegate.activeJobs = jobs }
         .onChange(of: undoManager) { store.undoManager = undoManager }
         .onChange(of: store.currentQuery) { store.reviewPath = nil; store.saveWorkspace() }
         .onChange(of: store.scopeFolder) { store.reviewPath = nil; store.saveWorkspace() }
-        .onChange(of: store.selection) { store.saveWorkspace() }
+        .onChange(of: store.selection) { old, new in
+            store.saveWorkspace()
+            if new.isEmpty { panelReady = false }
+            else if !panelReady {
+                Task {
+                    try? await Task.sleep(for: .seconds(old.isEmpty ? min(0.4, NSEvent.doubleClickInterval) : 0))
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { panelReady = !store.selection.isEmpty }
+                }
+            }
+        }
+    }
+
+    private func nameSearch() {
+        savedName = store.search.isEmpty ? store.filter.title : store.search
+        namingSearch = true
     }
 
     var body: some View {
@@ -191,7 +224,9 @@ struct ContentView: View {
                 .disabled(savedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         } message: { Text("Saves the search, filters and order. Open it in any visible folder.") }
         .sheet(isPresented: $showingPractice) { PracticeReview().environment(store).textSizeRoot() }
+        .onReceive(NotificationCenter.default.publisher(for: .saveSearch)) { _ in nameSearch() }
         .onReceive(NotificationCenter.default.publisher(for: .practiceReview)) { _ in showingPractice = true }
+        .sheet(item: Bindable(store).describing) { FolderNoteSheet(request: $0).environment(store).textSizeRoot() }
         .sheet(item: Bindable(store).comparison) { request in
             ComparisonView(request: request).environment(store).textSizeRoot()
         }
@@ -210,7 +245,7 @@ struct ContentView: View {
                 start: s.start,
                 following: s.following,
                 together: s.together,
-                nextBatchTitle: s.requestedBatch == 10 ? "Review Next 10" : "Next Batch",
+                nextBatchTitle: s.requestedBatch == 10 ? "Review Next 10" : "Review More",
                 onNextBatch: {
                     nextBatchSize = s.requestedBatch
                     continueNextBatch = true
@@ -223,20 +258,18 @@ struct ContentView: View {
         .sheet(isPresented: Binding(get: { store.editingPersonId != nil }, set: { if !$0 { store.editingPersonId = nil } })) {
             if let id = store.editingPersonId { PersonNameEditor(personId: id).environment(store).textSizeRoot() }
         }
-        .sheet(isPresented: $confirmMove, onDismiss: {
-            if let sel = moveSelection, let split = moveSplit {
-                performMove(targets: sel.paths, includeProtected: sel.includeProtected, fingerprints: split.fingerprints, sizes: split.sizes)
+        // Opened by its contents, not by a flag beside them: a flag can show the sheet a moment before they arrive, and it stays blank.
+        .sheet(item: $movePreview, onDismiss: {
+            if let go = moveChosen {
+                performMove(targets: go.paths, to: go.to, includeProtected: go.includeProtected, fingerprints: go.split.fingerprints, sizes: go.split.sizes)
             }
-            moveSelection = nil
-            moveSplit = nil
-        }) {
-            if let split = moveSplit {
-                CleanupPreview(split: split) { paths, includeProtected in
-                    if let paths { moveSelection = (paths, includeProtected) }
-                    confirmMove = false
-                }
-                .textSizeRoot()
+            moveChosen = nil
+        }) { preview in
+            CleanupPreview(split: preview.split) { chosen in
+                if let chosen { moveChosen = (chosen.paths, chosen.includeProtected, chosen.to, preview.split) }
+                movePreview = nil
             }
+            .textSizeRoot()
         }
         .sheet(item: $cleanupSummary) { summary in
             CleanupSummarySheet(summary: summary) { log in
@@ -246,6 +279,8 @@ struct ContentView: View {
             .textSizeRoot()
         }
         .onReceive(NotificationCenter.default.publisher(for: .scanFolder)) { _ in chooseFolder() }
+        .onReceive(NotificationCenter.default.publisher(for: .openFolders)) { _ in addWaitingFolders() }
+        .onAppear { addWaitingFolders() }
         .onReceive(NotificationCenter.default.publisher(for: .exportCSV)) { _ in exportCSV() }
         .onReceive(NotificationCenter.default.publisher(for: .moveList)) { _ in
             if !store.selection.isEmpty {
@@ -266,37 +301,39 @@ struct ContentView: View {
         } message: { Text(Self.friendlyError(store.lastError ?? "")) }
     }
 
+    /// If you chose to stay on this Mac, AI waits in the "…" menu until you add a key.
+    private var showsAIButton: Bool {
+        !simple && !store.config.localOnly && (setupChoice != SetupChoice.mac || store.config.cloudAISetUp)
+    }
+
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
             Button { chooseFolder() } label: { Label("Add Folder", systemImage: "folder.badge.plus") }
-                .labelStyle(.titleAndIcon)
+                .labelStyle(ToolbarLabel(titled: roomy || store.isNew))
                 .help("Add a folder of photos or files. Keepwise reads it on this Mac; nothing is moved.")
                 .disabled(jobs.running)
         }
-        ToolbarItemGroup(placement: .primaryAction) {
-            if !simple && !store.config.localOnly {
+        if !store.isNew { ToolbarItemGroup(placement: .primaryAction) {
+            if showsAIButton {
             Menu {
-                Button("Check unchecked files in this view…") { jobs.analyze(store: store) }
-                Button("Check unchecked files in all ticked folders…") { jobs.analyze(store: store, whole: true) }
-                Button("Check the selected files again (\(store.selection.count))") { jobs.analyze(store: store, paths: Array(store.selection)) }
+                Button("Check This List…") { jobs.analyze(store: store) }
+                Button("Check All Ticked Folders…") { jobs.analyze(store: store, whole: true) }
+                Button(store.selection.isEmpty ? "Check Selected Files Again…" : "Check \(store.selection.count.fileCountText) Again…") { jobs.analyze(store: store, paths: Array(store.selection)) }
                     .disabled(store.selection.isEmpty)
-                Button("Quick suggestions only (no descriptions)") { jobs.analyze(store: store, describe: false) }
+                Divider()
+                Button("Suggestions Only, No Descriptions…") { jobs.analyze(store: store, describe: false) }
             } label: {
                 Label("Check with AI", systemImage: "sparkles")
             } primaryAction: {
                 jobs.analyze(store: store)
             }
-            .labelStyle(.titleAndIcon)
+            .labelStyle(ToolbarLabel(titled: roomy))
             .help(store.config.aiProvider == .claude ? "Send to Claude (\(store.config.claudeModel)) for suggestions and descriptions"
                   : "Send to Gemini Decision 1 + Gemma for suggestions and descriptions")
             .disabled(jobs.running)
 
             }
-            if jobs.running {
-                Button { jobs.cancel() } label: { Label("Stop", systemImage: "stop.circle") }.labelStyle(.titleAndIcon)
-            }
-
             Button { review(batch: store.filter == .overview ? 10 : nil) } label: { Label(store.reviewPath == nil ? "Start Review" : "Continue Review", systemImage: "rectangle.stack.badge.person.crop") }
                 .labelStyle(.titleAndIcon)
                 .help("Look at the photos in this list one at a time, large, and decide each with a click or a key")
@@ -307,56 +344,57 @@ struct ContentView: View {
                     .disabled(store.loading || store.totalCount == 0 || store.filter == .peopleMap)
                 Button("Review Together…") { review(together: true) }
                     .disabled(store.scopeFolder == nil || store.loading || store.filter == .peopleMap)
-                    .help("Choose a folder to review its photos together. Private files are excluded.")
-                Button("Practice Review…") { showingPractice = true }
-                if simple && !store.config.localOnly {
+                    .help("Choose a folder in the sidebar to review its photos with others in the room. Private files stay out.")
+                if !showsAIButton && !store.config.localOnly {
                     Button("Check This View with AI…") { jobs.analyze(store: store) }.disabled(jobs.running)
                 }
                 Divider()
-                Button("Save This Search…") {
-                    savedName = store.search.isEmpty ? store.filter.title : store.search
-                    namingSearch = true
-                }.disabled(store.filter == .overview || store.filter == .peopleMap)
+                Button("Check for New Files") { jobs.checkForNewFiles(store: store) }.disabled(jobs.running)
+                Button("Refresh Suggestions") { store.recheck(matchFaces: true) }
+                    .help("Work out copies, similar shots, problems and people again, on this Mac")
                 Divider()
-                Button("Export Photos Without Location…") { exportPrivatePhotos() }
-                    .disabled(store.items.isEmpty || jobs.running)
-                Button("Export Kept Photos to a Folder…") { exportKeepers(organizeByDate: true) }
-                    .help("Copies kept photos and videos into Year/Month folders. Private files and other file types are left out.")
-                    .disabled((store.counts[.verdict(.keep)] ?? 0) == 0 || jobs.running)
-                Button("Export Current List to a Folder…") { exportCurrentListToFolder() }
-                    .disabled(store.items.isEmpty || jobs.running)
-                Divider()
-                Button(store.isTruncated ? "Export all \(store.matchingTotal.formatted()) as CSV…" : "Export current list as CSV…") { exportCSV() }
-                    .disabled(store.items.isEmpty)
-                Button(store.isTruncated ? "Move all \(store.matchingTotal.formatted()) to Cleanup…" : "Move current list to Cleanup…") {
-                    prepareMove(MoveRequest(source: .query(store.currentQuery)))
+                Button("Save as a Search…") { nameSearch() }.disabled(isPage)
+                Menu("Export") {
+                    Button("This List to a Folder…") { exportCurrentListToFolder() }
+                        .disabled(isPage || store.items.isEmpty || jobs.running)
+                    Button("This List Without Locations, for Sharing…") { exportPrivatePhotos() }
+                        .disabled(isPage || store.items.isEmpty || jobs.running)
+                    Button("Kept Photos, in Year and Month Folders…") { exportKeepers(organizeByDate: true) }
+                        .disabled((store.counts[.verdict(.keep)] ?? 0) == 0 || jobs.running)
+                    Divider()
+                    Button("This List as a Spreadsheet (CSV)…") { exportCSV() }
+                        .disabled(isPage || store.items.isEmpty)
                 }
-                .disabled(store.items.isEmpty || jobs.running)
-                Button("Move selected (\(store.selection.count)) to Cleanup…") { prepareMove(MoveRequest(source: .paths(Array(store.selection)))) }
-                    .disabled(store.selection.isEmpty || jobs.running)
                 Divider()
-                Button("Refresh suggestions and people") { store.recheck(matchFaces: true) }
-                    .help("Re-run protection, blur, duplicate and face rules on this Mac. No cloud calls.")
+                Button(store.selection.isEmpty ? "Move This List to Cleanup…" : "Move \(store.selection.count.fileCountText) to Cleanup…") {
+                    prepareMove(MoveRequest(source: store.selection.isEmpty ? .query(store.currentQuery) : .paths(Array(store.selection))))
+                }
+                .disabled(isPage || store.items.isEmpty || jobs.running)
             } label: { Label("More", systemImage: "ellipsis.circle") }
-            .labelStyle(.titleAndIcon)
+            .help("Review, save, export and move the current list")
 
-            Button { openWindow(id: "activity") } label: { Label("Activity", systemImage: "gauge.with.dots.needle.33percent") }
-                .labelStyle(.titleAndIcon)
-                .help("What Keepwise is doing, files moved to Cleanup (and Put Back), and AI usage")
-        }
-        ToolbarItem(placement: .primaryAction) {
-            Button { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showInspector.toggle() } } label: {
-                Label("Details", systemImage: "sidebar.right")
-            }
-            .labelStyle(.titleAndIcon)
-            .help(showInspector ? "Hide the details panel (⌥⌘I)" : "Show the details panel (⌥⌘I)")
-        }
+        } }
+        if !store.isNew { ToolbarItem(placement: .primaryAction) {
+            Button(action: toggleDetails) { Label("Details", systemImage: "sidebar.right") }
+            .disabled(!canShowDetails)
+            .help(panelVisible ? "Hide the details panel (⌥⌘I)" : "Show the details panel (⌥⌘I)")
+        } }
+    }
+
+    /// Home and People have no list to save, export or move.
+    private var isPage: Bool { store.filter == .overview || store.filter == .peopleMap }
+
+    private func addWaitingFolders() {
+        let folders = AppDelegate.waitingFolders
+        guard !folders.isEmpty, !jobs.running else { return }
+        AppDelegate.waitingFolders = []
+        jobs.scanFolders(folders, store: store)
     }
 
     private func chooseFolder() {
         let p = NSOpenPanel()
         p.canChooseDirectories = true; p.canChooseFiles = false; p.allowsMultipleSelection = true
-        p.message = "Choose one or more folders to scan — your originals stay right where they are"
+        p.message = "Choose one or more folders to scan. Your originals stay right where they are."
         p.prompt = "Scan"
         if let f = store.folders.first?.0 { p.directoryURL = URL(fileURLWithPath: f).deletingLastPathComponent() }
         // Your choice: also keep AI results and choices on the drive, so the library can be rebuilt from it.
@@ -378,9 +416,14 @@ struct ContentView: View {
     /// Copies kept photos and videos (organized into Year/Month subfolders) into a destination folder.
     /// Private files, non-photo files and folder units are never included; the summary says how many private ones were left out.
     private func exportKeepers(organizeByDate: Bool) {
-        let q = ItemQuery(filter: .verdict(.keep), extra: ScoreSQL.photoExport)
-        let left = ItemQuery(filter: .verdict(.keep), extra: ScoreSQL.privatePhotoExport)
-        exportFiles(query: q, title: "Exporting Kept Photos", organizeByDate: organizeByDate, leftOutPrivate: left)
+        // Your album: client shoots and stock pictures are kept too, but they aren't family photos.
+        let personal = store.personalOnly, mixed = personal != "1=1"
+        let q = ItemQuery(filter: .verdict(.keep), extra: ScoreSQL.photoExport + " AND " + personal)
+        let left = ItemQuery(filter: .verdict(.keep), extra: !mixed ? ScoreSQL.privatePhotoExport
+            : "((\(ScoreSQL.privatePhotoExport)) OR (\(ScoreSQL.photoExport) AND NOT (\(personal))))")
+        exportFiles(query: q, title: "Exporting Kept Photos", organizeByDate: organizeByDate, leftOutPrivate: left,
+                    leftOutLabel: mixed ? "private, or in a folder you marked as something other than personal" : "private files or folder units",
+                    note: mixed ? " Photos in folders you marked as projects, samples, papers or downloads stay out too." : "")
     }
 
     private func exportPrivatePhotos() {
@@ -399,12 +442,12 @@ struct ContentView: View {
         exportFiles(query: q, title: "Exporting \(store.filter.title)", organizeByDate: false, leftOutPrivate: left)
     }
 
-    private func exportFiles(query: ItemQuery, title: String, organizeByDate: Bool, leftOutPrivate: ItemQuery? = nil, leftOutLabel: String = "private files or folder units", stripMetadata: Bool = false) {
+    private func exportFiles(query: ItemQuery, title: String, organizeByDate: Bool, leftOutPrivate: ItemQuery? = nil, leftOutLabel: String = "private files or folder units", note: String = "", stripMetadata: Bool = false) {
         let p = NSOpenPanel()
         p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = true
         p.message = stripMetadata
             ? "Export non-private photos in this list as JPEGs without location tags. First frame only, up to 4096 pixels. Videos and other files stay out."
-            : "Copy files with original metadata, including locations. Private files and folder units stay out. For sharing, use Export Photos Without Location."
+            : "Copy files with original metadata, including locations. Private files and folder units stay out.\(note) For sharing, use Export › This List Without Locations."
         p.prompt = "Copy Here"
         guard p.runModal() == .OK, let dest = p.url else { return }
         let reader = store.reader
@@ -430,12 +473,12 @@ struct ContentView: View {
                     let src = URL(fileURLWithPath: r.path)
                     guard SharePrivacy.eligible(r) else {
                         failed += 1
-                        warnings.append("\(src.lastPathComponent) — not eligible for export")
+                        warnings.append("\(src.lastPathComponent): private or no longer available")
                         continue
                     }
                     guard fm.fileExists(atPath: r.path) else {
                         failed += 1
-                        warnings.append("\(src.lastPathComponent) — missing from disk")
+                        warnings.append("\(src.lastPathComponent): missing from disk")
                         continue
                     }
                     let folder: URL
@@ -477,7 +520,7 @@ struct ContentView: View {
                         copied += 1
                     } catch {
                         failed += 1
-                        warnings.append("\(src.lastPathComponent) — \(error.localizedDescription)")
+                        warnings.append("\(src.lastPathComponent): \(error.localizedDescription)")
                     }
                     progress(copied + failed, paths.count, src.lastPathComponent)
                 }
@@ -504,11 +547,11 @@ struct ContentView: View {
     private func exportCSV() {
         let p = NSSavePanel()
         p.allowedContentTypes = [.commaSeparatedText]
-        let details = NSButton(checkboxWithTitle: "Include paths, names, descriptions and coordinates", target: nil, action: nil)
+        let details = NSButton(checkboxWithTitle: "Also include folders, places, people and descriptions", target: nil, action: nil)
         details.state = .off
         details.sizeToFit()
         p.accessoryView = details
-        p.message = "The basic CSV contains file types, decisions and sizes. Private files and folder units are always excluded."
+        p.message = "Lists each file’s name, type, date, size and choice. Private files, and folders treated as one item, are always left out."
         p.nameFieldStringValue = "Keepwise - \(store.filter.title).csv"
         guard p.runModal() == .OK, let url = p.url else { return }
         let includeDetails = details.state == .on
@@ -528,8 +571,8 @@ struct ContentView: View {
                     try ctx.checkCancelled()
                     let recs = await reader.records(Array(paths[start..<min(start + 500, paths.count)]))
                     exported += recs.filter(SharePrivacy.eligible).count
-                    var chunk = SharePrivacy.csv(recs, includeDetails: includeDetails)
-                    if start > 0, let nl = chunk.firstIndex(of: "\n") { chunk = String(chunk[chunk.index(after: nl)...]) }
+                    var chunk = SharePrivacy.spreadsheet(recs, includeDetails: includeDetails) { $0.displayName }
+                    if start > 0, let nl = chunk.firstIndex(of: "\r\n") { chunk = String(chunk[chunk.index(after: nl)...]) }
                     if let data = chunk.data(using: .utf8) { try handle.write(contentsOf: data) }
                     ctx.progress(min(start + 500, paths.count), paths.count, url.lastPathComponent)
                 }
@@ -543,7 +586,9 @@ struct ContentView: View {
                 try? FileManager.default.removeItem(at: tmp)
                 throw error
             }
-            return "Exported \(exported.fileCountText) to \(url.lastPathComponent). \(paths.count - exported) left out."
+            await MainActor.run { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            let leftOut = paths.count - exported
+            return "Exported \(exported.fileCountText) to \(url.lastPathComponent)." + (leftOut > 0 ? " Left out \(leftOut.fileCountText) (private files or folder units)." : "")
         }
     }
 
@@ -561,13 +606,14 @@ struct ContentView: View {
         }
         let show: @MainActor ([String], LibraryActions.Partition) -> Void = { paths, split in
             guard !paths.isEmpty else { store.showToast("Nothing eligible to move to Cleanup. Check for missing files, Keep choices or copies without a verified original."); return }
-            moveSelection = nil; moveSplit = split; confirmMove = true
+            moveChosen = nil; movePreview = MovePreview(split: split)
         }
+        let wholeGroup = if case .query = req.source { true } else { false }
         if case .paths(let p) = req.source, p.count < 1000 {
             Task {
                 do {
                     let paths = try await gather()
-                    let split = try await Task.detached(priority: .userInitiated) { try MoveService.partition(paths) }.value
+                    let split = try await Task.detached(priority: .userInitiated) { try MoveService.partition(paths, wholeGroup: false) }.value
                     show(paths, split)
                 } catch { store.lastError = "\(error)" }
             }
@@ -577,31 +623,21 @@ struct ContentView: View {
             let paths = try await gather()
             try ctx.checkCancelled()
             ctx.progress(0, 0, "\(paths.count.fileCountText): checking protection")
-            let split = try MoveService.partition(paths)
+            let split = try MoveService.partition(paths, wholeGroup: wholeGroup)
             try ctx.checkCancelled()
             await show(paths, split)
-            return "\(split.movable.count.formatted()) of \(paths.count.fileCountText) can move."
+            return ""   // the preview says it all
         }
     }
 
-    private func performMove(targets: [String], includeProtected: Bool, fingerprints: [String: String], sizes: [String: Int64]) {
+    private func performMove(targets: [String], to url: URL, includeProtected: Bool, fingerprints: [String: String], sizes: [String: Int64]) {
         let expected = targets.count
         guard expected > 0 else { return }
-        let p = NSOpenPanel()
-        p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = true
-        p.message = "Choose a Cleanup folder for \(expected.fileCountText). Use Put Back in Activity & Recovery to restore them."
-        p.prompt = "Move Here"
-        if let last = MoveService.destinations.first, FileManager.default.fileExists(atPath: last) {
-            p.directoryURL = URL(fileURLWithPath: last)
-        } else {
-            p.directoryURL = FileManager.default.homeDirectoryForCurrentUser
-        }
-        guard p.runModal() == .OK, let url = p.url else { return }
         MoveService.remember(url)
         let sameDrive: Bool = {
             guard let first = targets.first else { return false }
             let srcVol = try? URL(fileURLWithPath: first).resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject
-            let dstVol = try? url.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject
+            let dstVol = try? (FileManager.default.fileExists(atPath: url.path) ? url : url.deletingLastPathComponent()).resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject
             return srcVol != nil && srcVol == dstVol
         }()
         let beforeCount = store.folderStats.isEmpty ? store.totalCount : store.folderStats.reduce(0) { $0 + $1.files }
@@ -642,8 +678,6 @@ struct ContentView: View {
             await MainActor.run {
                 if r.moved > 0 || r.skipped > 0 || !r.failures.isEmpty {
                     cleanupSummary = summary
-                } else {
-                    store.showToast("Nothing moved to \(url.lastPathComponent).")
                 }
             }
             var warnings = r.failures
@@ -652,11 +686,19 @@ struct ContentView: View {
             }
             let outcome: JobOutcome = stopped ? .stopped : ((!r.failures.isEmpty || r.skipped > 0) ? .attention : .complete)
             let msg = (stopped ? "Stopped. " : "")
-                + "Moved \(r.moved.formatted()) of \(expected.fileCountText) to \(url.lastPathComponent)."
-                + (r.skipped > 0 ? " \(r.skipped) skipped." : "")
-                + (!r.failures.isEmpty ? " \(r.failures.count) couldn't be moved." : "")
+                + (r.moved == expected ? "Moved \(expected.fileCountText)" : "Moved \(r.moved.formatted()) of \(expected.fileCountText)") + " to \(url.lastPathComponent)."
+                + (r.skipped > 0 ? " \(r.skipped.formatted()) stayed where \(r.skipped == 1 ? "it was" : "they were")." : "")
+                + (!r.failures.isEmpty ? " \(r.failures.count.formatted()) couldn’t be moved." : "")
             return (message: msg, outcome: outcome, warnings: warnings)
         }
+    }
+}
+
+/// Words beside a toolbar symbol while the window has room for them.
+private struct ToolbarLabel: LabelStyle {
+    let titled: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        if titled { HStack(spacing: 6) { configuration.icon; configuration.title } } else { configuration.icon }
     }
 }
 
@@ -669,9 +711,10 @@ struct ContentView: View {
         let stopped = Task.isCancelled
         let problems = result.failures + result.skipped
         let warnings = problems.map { "\(($0.path as NSString).lastPathComponent) — \($0.reason)" }
-        let summary = (stopped ? "Stopped. " : "") + "Restored \(result.restored), skipped \(result.skipped.count), failed \(result.failures.count)."
+        let summary = (stopped ? "Stopped. " : "") + (result.restored == 0 ? "Nothing was put back." : "Put \(result.restored.fileCountText) back where \(result.restored == 1 ? "it was" : "they were").")
+            + (problems.isEmpty ? "" : " \(problems.count.fileCountText) stayed in Cleanup.")
+        // The result line at the top says how it went.
         await MainActor.run {
-            store.showToast(summary)
             if !problems.isEmpty {
                 store.lastError = summary + "\n" + problems.prefix(12).map { "\($0.path) — \($0.reason)" }.joined(separator: "\n")
             }
@@ -679,6 +722,12 @@ struct ContentView: View {
         let outcome: JobOutcome = stopped ? .stopped : (!problems.isEmpty ? .attention : .complete)
         return (message: summary, outcome: outcome, warnings: warnings)
     }
+}
+
+/// What the "Move to Cleanup" sheet is about.
+struct MovePreview: Identifiable {
+    let id = UUID()
+    let split: LibraryActions.Partition
 }
 
 struct LibraryHeader: View {
@@ -701,6 +750,14 @@ struct LibraryHeader: View {
                     FlowLayout(spacing: 10) { controls }
                 }
             }
+            if !store.search.isEmpty, store.filter != .all || store.scopeFolder != nil {
+                HStack(spacing: 6) {
+                    Text("Only looking in “\(store.filter == .all ? (store.scopeFolder.map { ($0 as NSString).lastPathComponent } ?? "") : store.filter.title)”.")
+                        .foregroundStyle(.secondary)
+                    Button("Search Everything") { store.filter = .all; store.scopeFolder = nil; store.showAllFolders() }.buttonStyle(.link)
+                }
+                .font(.system(size: Theme.sz(12.5)))
+            }
             if let sub = store.filter.subtitle, store.search.isEmpty {
                 Text(sub).font(.system(size: Theme.sz(12.5))).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
@@ -709,7 +766,8 @@ struct LibraryHeader: View {
                     .onChange(of: groupSimilar) { store.selection = [] }
             }
             FilterBar()
-            if !simple && Theme.scale <= 1.5 { SortingBar(height: 6) }
+            // The whole library's split, so only over the whole library.
+            if !simple && Theme.scale <= 1.5 && store.filter == .all && store.search.isEmpty, store.refinements == SearchFilters() { SortingBar(height: 6) }
         }
         .padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 6)
     }
@@ -752,12 +810,21 @@ struct LibraryHeader: View {
     @ViewBuilder private var controls: some View {
         sortMenu
         HStack(spacing: 6) {
-            Image(systemName: "square.grid.4x3.fill").font(.system(size: Theme.sz(10))).foregroundStyle(.secondary)
+            Image(systemName: "square.grid.4x3.fill").font(.system(size: Theme.sz(10))).foregroundStyle(.secondary).accessibilityHidden(true)
             Slider(value: $thumbSize, in: 90...300).frame(width: 80).controlSize(.small)
                 .accessibilityLabel("Thumbnail size")
-            Image(systemName: "square.grid.2x2.fill").font(.system(size: Theme.sz(13))).foregroundStyle(.secondary)
+            Image(systemName: "square.grid.2x2.fill").font(.system(size: Theme.sz(13))).foregroundStyle(.secondary).accessibilityHidden(true)
         }
         .help("Thumbnail size")
+        if store.filter.offersCleanup && !store.items.isEmpty {
+            let some = store.selection.count > 1
+            Button(some ? "Move \(store.selection.count.formatted()) Selected…" : "Move to Cleanup…") {
+                store.moveRequest = MoveRequest(source: some ? .paths(Array(store.selection)) : .query(store.currentQuery))
+            }
+            .scaledButton(12.5, prominent: store.filter == .verdict(.junk))
+            .disabled(store.jobs?.running == true)
+            .help("Shows what would move and asks first. Protected files are skipped, nothing is deleted, and you can put them back.")
+        }
     }
 
     private var sortMenu: some View {
@@ -769,9 +836,15 @@ struct LibraryHeader: View {
             }
             .pickerStyle(.inline)
         } label: {
-            Label("Sort: \(store.sort.short)", systemImage: "arrow.up.arrow.down").font(.system(size: Theme.sz(12)))
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.up.arrow.down")
+                Text("Sort: \(store.sort.short)")
+                Image(systemName: "chevron.down").font(.system(size: Theme.sz(9), weight: .semibold))
+            }
+            .font(.system(size: Theme.sz(12))).contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton)
+        // Not .borderlessButton: that one keeps its size at every text size.
+        .menuStyle(.button).buttonStyle(.plain).foregroundStyle(Theme.indigo)
         .fixedSize()
         .help(store.sort.help)
         .accessibilityLabel("Sort by \(store.sort.rawValue)")
@@ -779,8 +852,7 @@ struct LibraryHeader: View {
 
     private var countLine: String {
         let n = store.items.count
-        var s = store.isTruncated ? "\(n.formatted()) of \(store.matchingTotal.formatted()) items"
-            : "\(n.formatted()) \(n == 1 ? "item" : "items")"
+        var s = store.isTruncated ? "\(n.formatted()) of \(store.matchingTotal.fileCountText)" : n.fileCountText
         if store.search.isEmpty, store.refinements == SearchFilters(), let b = store.sizes[store.filter], b > 0 { s += " · \(b.bytesText)" }
         if store.selection.count > 1 { s += ", \(store.selection.count.formatted()) selected" }
         return s
@@ -915,7 +987,7 @@ struct JobBanner: View {
 
     @ViewBuilder private var warningsButton: some View {
         if !jobs.scanWarnings.isEmpty {
-            Button("\(jobs.scanWarnings.count) warnings") { showingWarnings = true }
+            Button(jobs.scanWarnings.count == 1 ? "1 warning" : "\(jobs.scanWarnings.count.formatted()) warnings") { showingWarnings = true }
                 .popover(isPresented: $showingWarnings) {
                     ScrollView {
                         Text(jobs.scanWarnings.joined(separator: "\n\n"))
@@ -930,7 +1002,7 @@ struct JobBanner: View {
     }
 
     @ViewBuilder private var retryButton: some View {
-        if jobs.canRetry { Button("Retry") { jobs.retryScan(store: store) } }
+        if jobs.canRetry { Button(jobs.outcome == .stopped ? "Continue" : "Retry") { jobs.retryScan(store: store) } }
     }
 
     private var dismissBannerButton: some View {
@@ -983,25 +1055,18 @@ struct EmptyLibraryView: View {
                         store.browseOfflinePreviews()
                     }
                     store.filter = .all
-                }.buttonStyle(.borderedProminent)
+                }.mainButton()
                 Button("Add Another Folder…", action: onScan)
             } else if store.totalCount == 0 {
-                Image(systemName: "photo.stack").font(.system(size: Theme.sz(52), weight: .light)).foregroundStyle(Theme.indigo)
-                Text("Add your first folder").font(Theme.caption(24, weight: .bold))
-                Text("Find copies, dates and faces on this Mac.\nReview suggestions before moving anything.")
-                    .multilineTextAlignment(.center).foregroundStyle(.secondary).frame(maxWidth: 420)
-                Button("Add a Folder…", action: onScan).scaledButton(14, weight: .semibold, prominent: true).controlSize(.large).padding(.top, 6)
-                Button("Try with sample photos") { NotificationCenter.default.post(name: .practiceReview, object: nil) }.buttonStyle(.link)
-                Text("Or drag any folder right onto this window.")
-                    .font(.system(size: Theme.sz(12))).foregroundStyle(.tertiary)
+                FirstRunView(onChoose: onScan)
             } else if store.refinements != SearchFilters() {
                 Text("No matches for these filters").font(Theme.caption(20))
-                Button("Clear filters") { store.refinements = SearchFilters() }
+                Button("Clear Filters") { store.refinements = SearchFilters() }
             } else if !store.search.isEmpty {
                 Image(systemName: "magnifyingglass").font(.system(size: Theme.sz(40), weight: .light)).foregroundStyle(.secondary)
                 Text("Nothing matches “\(store.search)”").font(Theme.caption(20))
                 if store.scopeFolder != nil || store.filter != .all || !store.hiddenFolders.isEmpty {
-                    Button("Search all folders and file types") { store.filter = .all; store.scopeFolder = nil; store.showAllFolders() }
+                    Button("Search Everything") { store.filter = .all; store.scopeFolder = nil; store.showAllFolders() }
                 }
                 Text("Search looks in descriptions, places, people, cameras, file names and text inside files. Try a simpler word.")
                     .multilineTextAlignment(.center).foregroundStyle(.secondary).frame(maxWidth: 360)
@@ -1016,7 +1081,7 @@ struct EmptyLibraryView: View {
                 Text("No files are in “\(store.filter.title)” right now.").foregroundStyle(.secondary)
             }
         }
-        .padding(24)
+        .padding(store.isNew ? 0 : 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

@@ -17,6 +17,20 @@ public struct Account: Codable, Sendable, Hashable, Identifiable {
     public init(id: String, label: String, projectId: String? = nil, enabled: Bool = true) {
         self.id = id; self.label = label; self.projectId = projectId; self.enabled = enabled
     }
+
+    /// A short id made from the name you typed: it names the Keychain entry, so it has to be new and stay the same.
+    public static func newID(for label: String, taken: [String]) -> String {
+        let words = label.lowercased().split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }.joined(separator: "-")
+        let base = words.isEmpty ? "key" : String(words.prefix(24))
+        var id = base, n = 2
+        while taken.contains(id) { id = "\(base)-\(n)"; n += 1 }
+        return id
+    }
+    /// The id and project, when they say more than the name.
+    public var detail: String? {
+        let parts = [Account.newID(for: label, taken: []) == id ? nil : id, projectId].compactMap { $0 }.filter { $0 != label }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
 }
 
 /// App settings, stored as JSON in Application Support. Limits come from AI Studio's Rate Limit page (free tier).
@@ -91,12 +105,17 @@ public struct AppConfig: Codable, Sendable {
         get { aiProviderSetting.flatMap(AIProvider.init(rawValue:)) ?? .gemini }
         set { aiProviderSetting = newValue == .gemini ? nil : newValue.rawValue }
     }
-    /// Claude model id (see ClaudeModels.catalog). Nil: claude-opus-5-5.
+    /// Claude model id (see ClaudeModels.catalog). Nil: ClaudeModels.defaultModel.
     public var claudeModelSetting: String?
     public var claudeModel: String {
         get { claudeModelSetting ?? ClaudeModels.defaultModel }
         set { claudeModelSetting = newValue == ClaudeModels.defaultModel ? nil : newValue }
     }
+    /// Claude keys added in Settings (names and limits only; see ClaudeKeys.swift). Nil: just the first one.
+    public var claudeKeysSetting: [ClaudeKey]?
+    public var claudeShareKeysSetting: Bool?
+    /// Names of keys you removed, so past use still says whose it was.
+    public var claudeRemovedKeys: [String: String]?
     /// Claude effort: low (default, enough for sorting), medium or high.
     public var claudeEffortSetting: String?
     public var claudeEffort: String {
@@ -232,6 +251,21 @@ public struct AppConfig: Codable, Sendable {
 public enum AIProvider: String, Codable, Sendable, CaseIterable {
     case gemini, claude
     public var name: String { self == .gemini ? "Google Gemini" : "Anthropic Claude" }
+    public var shortName: String { self == .gemini ? "Gemini" : "Claude" }
+    public var company: String { self == .gemini ? "Google" : "Anthropic" }
+    /// Where you make a key.
+    public var keyPage: URL { URL(string: self == .gemini ? "https://aistudio.google.com/apikey" : "https://platform.claude.com/settings/keys")! }
+    public var priceNote: String { self == .gemini ? "Free key" : "Paid per use" }
+    /// What the service may do with what it is sent (Gemini API terms of 23 March 2026; Anthropic commercial terms).
+    public var dataUse: String {
+        self == .gemini
+            ? "Free every day, up to Google’s limit. With a free key, Google may use what you send to improve its products, and people there may see it. Google says it doesn’t with a paid key."
+            : "You pay Anthropic for what you use and set a daily limit. Anthropic doesn’t train its models on what you send unless you allow it."
+    }
+    /// Whose key this is, when its beginning gives it away.
+    public static func owner(ofKey key: String) -> AIProvider? {
+        key.hasPrefix("sk-ant-") ? .claude : key.hasPrefix("AIza") ? .gemini : nil
+    }
 }
 
 /// Who and what must never be junked without asking.
@@ -257,14 +291,15 @@ public struct ProtectionSettings: Codable, Sendable, Equatable {
 /// Items are read and written through Apple's `/usr/bin/security` tool: the items' access list trusts that
 /// tool, so the app, CLI and MCP server all get the key without a Keychain prompt after every rebuild.
 public enum KeyStore {
-    public static let service = "Keepwise.gemini"
+    /// `KEEPWISE_KEYCHAIN` gives a development copy its own names, so trying out Settings can't touch your real keys.
+    private static let prefix = ProcessInfo.processInfo.environment["KEEPWISE_KEYCHAIN"].flatMap { $0.isEmpty ? nil : $0 } ?? "Keepwise"
+    public static let service = prefix + ".gemini"
     private static let lock = NSLock()
     nonisolated(unsafe) private static var cache: [String: String] = [:]
 
-    /// Claude (Anthropic) keys: service "Keepwise.anthropic", account "default". Added only by the user with
-    /// scripts/add-claude-key.sh; Keepwise reads it and never writes, prints or logs it.
-    public static let anthropicService = "Keepwise.anthropic"
-    public static var anthropicKey: String? { key(for: "default", service: anthropicService) }
+    /// Claude (Anthropic) keys: service "Keepwise.anthropic", account = ClaudeKey.id. Added in Settings or with
+    /// scripts/add-claude-key.sh, and never printed or logged.
+    public static let anthropicService = prefix + ".anthropic"
 
     public static func key(for account: String, service: String = KeyStore.service) -> String? {
         lock.lock(); defer { lock.unlock() }
@@ -272,8 +307,8 @@ public enum KeyStore {
         if let k = cache[ck] { return k }
         // Keys saved before the rename live under "PhotoSense.…": read them there when the new name has none.
         var out = run(["find-generic-password", "-s", service, "-a", account, "-w"])
-        if out?.status != 0, service.hasPrefix("Keepwise.") {
-            out = run(["find-generic-password", "-s", Keepwise.Legacy.keychainPrefix + service.dropFirst("Keepwise.".count), "-a", account, "-w"])
+        if out?.status != 0, let old = legacy(service) {
+            out = run(["find-generic-password", "-s", old, "-a", account, "-w"])
         }
         guard let out, out.status == 0 else { return nil }
         let k = out.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -307,7 +342,15 @@ public enum KeyStore {
     public static func delete(_ account: String, service: String = KeyStore.service) {
         lock.lock(); defer { lock.unlock() }
         cache[service + "\u{1}" + account] = nil
-        _ = run(["delete-generic-password", "-s", service, "-a", account])
+        for name in names(service) { _ = run(["delete-generic-password", "-s", name, "-a", account]) }
+    }
+
+    /// Every name a key of this service may be saved under. Removing one has to clear them all: key(for:) also reads
+    /// the name from before the rename, so a key left there would seem to come back.
+    package static func names(_ service: String) -> [String] { [service] + (legacy(service).map { [$0] } ?? []) }
+
+    private static func legacy(_ service: String) -> String? {
+        service.hasPrefix("Keepwise.") ? Keepwise.Legacy.keychainPrefix + service.dropFirst("Keepwise.".count) : nil
     }
 
     private static func run(_ args: [String], stdin: String? = nil) -> (status: Int32, stdout: String)? {

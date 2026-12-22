@@ -66,13 +66,15 @@ public final class FaceEmbedder: @unchecked Sendable {
     }
 
     public static let catalog: [ModelInfo] = [
-        ModelInfo(id: "w600k_r50", title: "Best — High Accuracy", summary: "Most accurate, especially for family members who look alike",
+        ModelInfo(id: "w600k_r50", title: "High accuracy", summary: "Most accurate, especially for family members who look alike",
                   detail: "Recommended for most Macs. Best at telling apart siblings, parents and children across different ages and lighting. Runs privately on this Mac; uses about 83 MB of disk space.",
                   sizeMB: 83),
-        ModelInfo(id: "w600k_mbf", title: "Fast — Lightweight", summary: "About 2× faster, uses less disk space",
+        ModelInfo(id: "w600k_mbf", title: "Fast and light", summary: "About 2× faster, uses less disk space",
                   detail: "A smaller on-device model that runs about twice as fast and uses only 7 MB of disk space. Great for very large libraries, though slightly less strict with look-alike relatives.",
                   sizeMB: 7),
     ]
+
+    public static var anyInstalled: Bool { catalog.contains { isInstalled($0.id) } }
 
     public static func isInstalled(_ id: String) -> Bool {
         let found = locateModel(id)

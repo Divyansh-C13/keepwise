@@ -3,33 +3,38 @@ import AppKit
 import UniformTypeIdentifiers
 import KeepwiseCore
 
+enum SettingsTab: String {
+    case general, ai, people, files, library
+    static let key = "settingsTab"
+    /// The tab Settings shows next.
+    func choose() { UserDefaults.standard.set(rawValue, forKey: Self.key) }
+}
+
 struct SettingsView: View {
+    @AppStorage(SettingsTab.key) private var tab = SettingsTab.general
+
     var body: some View {
-        TabView {
-            DisplaySettings().tabItem { Label("General", systemImage: "slider.horizontal.3") }
-            AIProviderSettings().tabItem { Label("AI Assistant", systemImage: "sparkles") }
-            PeopleAndProtectionSettings().tabItem { Label("People & Protection", systemImage: "lock.shield") }
-            ScanKindsSettings().tabItem { Label("File Types", systemImage: "doc.on.doc") }
-            AboutSettings().tabItem { Label("Library & Backups", systemImage: "externaldrive") }
+        TabView(selection: $tab) {
+            DisplaySettings().tabItem { Label("General", systemImage: "slider.horizontal.3") }.tag(SettingsTab.general)
+            AIProviderSettings().tabItem { Label("AI Assistant", systemImage: "sparkles") }.tag(SettingsTab.ai)
+            PeopleAndProtectionSettings().tabItem { Label("People & Protection", systemImage: "lock.shield") }.tag(SettingsTab.people)
+            ScanKindsSettings().tabItem { Label("File Types", systemImage: "doc.on.doc") }.tag(SettingsTab.files)
+            AboutSettings().tabItem { Label("Library & Backups", systemImage: "externaldrive") }.tag(SettingsTab.library)
         }
-        .tint(Theme.indigo)
+        .appTint()
     }
 }
 
 /// Unified AI setup: shows only the chosen provider's controls, with zero Terminal steps and collapsible Advanced options.
 struct AIProviderSettings: View {
     @Environment(LibraryStore.self) private var store
-    @State private var hasClaudeKey = false
-    @State private var claudeKeyDraft = ""
-    @State private var claudeKeyStatus: String?
+    @Environment(\.openWindow) private var openWindow
     @State private var spentToday: Double?
-    @State private var testingClaude = false
-    @State private var claudeTestResult: String?
 
-    @State private var newID = ""
     @State private var newLabel = ""
     @State private var newKey = ""
     @State private var geminiStatus = ""
+    @State private var geminiProblem: AIKeySetup.Problem?
     @State private var keyPresent: [String: Bool] = [:]
     @State private var testingGemini = false
     @State private var geminiTestResult: String?
@@ -43,13 +48,11 @@ struct AIProviderSettings: View {
                 Picker("AI service", selection: $store.config.aiProvider) {
                     ForEach(AIProvider.allCases, id: \.self) { Text($0.name).tag($0) }
                 }
-                .pickerStyle(.segmented)
+                .pickerStyle(.segmented).tint(Theme.indigoFill)
             } header: {
                 Text("Optional cloud AI")
             } footer: {
-                Text(store.config.aiProvider == .gemini
-                     ? "Gemini uses free Google AI Studio keys and rotates across accounts automatically. Keepwise asks before sending previews. Items marked private are excluded."
-                     : "Claude is paid per use with a daily spending limit you choose. Items marked private are excluded. Previews can contain readable text.")
+                Text(store.config.aiProvider.dataUse + " Keepwise asks before every send. Files marked private are left out.")
                     .font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
             }
 
@@ -62,14 +65,20 @@ struct AIProviderSettings: View {
             }
 
             Section {
-                DisclosureGroup(store.config.localOnly ? "Advanced sorting thresholds" : "Advanced sorting thresholds & speed", isExpanded: $showAdvanced) {
-                    Slider(value: $store.config.keepThreshold, in: 0.05...0.95, step: 0.05) {
-                        Text("Keep when score ≥ \(Int((store.config.keepThreshold * 100).rounded()))%")
+                DisclosureGroup(isExpanded: $showAdvanced) {
+                    Slider(value: $store.config.keepThreshold, in: 0.1...0.95, step: 0.05) {
+                        Text("Suggest Keep from \(Int((store.config.keepThreshold * 100).rounded()))% up")
                     }
-                    Slider(value: $store.config.junkThreshold, in: 0.05...0.95, step: 0.05) {
-                        Text("Suggest cleanup when score ≤ \(Int((store.config.junkThreshold * 100).rounded()))%")
+                    .onChange(of: store.config.keepThreshold) { _, keep in   // the two never cross
+                        if store.config.junkThreshold > keep - 0.049 { store.config.junkThreshold = max(0.05, keep - 0.05) }
                     }
-                    Text("Anything between these two stays in Review for you to decide.")
+                    Slider(value: $store.config.junkThreshold, in: 0.05...0.9, step: 0.05) {
+                        Text("Suggest cleanup up to \(Int((store.config.junkThreshold * 100).rounded()))%")
+                    }
+                    .onChange(of: store.config.junkThreshold) { _, junk in
+                        if store.config.keepThreshold < junk + 0.049 { store.config.keepThreshold = min(0.95, junk + 0.05) }
+                    }
+                    Text("How sure the AI must be that a file is worth keeping. Anything between the two is left for you to decide.")
                         .font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
                     if !store.config.localOnly {
                         if store.config.aiProvider == .claude {
@@ -78,19 +87,19 @@ struct AIProviderSettings: View {
                                 Text("Medium").tag("medium")
                                 Text("High").tag("high")
                             }
-                            Stepper("Parallel requests: \(store.config.claudeConcurrency)", value: Binding(
+                            Stepper("Files checked at once: \(store.config.claudeConcurrency)", value: Binding(
                                 get: { store.config.claudeConcurrency },
                                 set: { store.config.claudeConcurrencySetting = $0 }), in: 1...16)
                         } else {
-                            Stepper("Parallel requests: \(store.config.concurrency)", value: $store.config.concurrency, in: 1...40)
-                            Picker("Preview image size sent", selection: $store.config.imageMaxPixel) {
+                            Stepper("Files checked at once: \(store.config.concurrency)", value: $store.config.concurrency, in: 1...40)
+                            Picker("Size of the preview sent", selection: $store.config.imageMaxPixel) {
                                 Text("768 px (faster)").tag(768)
                                 Text("1024 px (balanced)").tag(1024)
                                 Text("1536 px (sharper text)").tag(1536)
                             }
                             LabeledContent("Suggestion model", value: store.config.decisionModel.friendlyModel)
                             VStack(alignment: .leading, spacing: 4) {
-                                Text("Description fallback order").font(.system(size: Theme.sz(11.5), weight: .medium)).foregroundStyle(.secondary)
+                                Text("Models used for descriptions, in order").font(.system(size: Theme.sz(11.5), weight: .medium)).foregroundStyle(.secondary)
                                 ForEach(Array(store.config.describeChain.enumerated()), id: \.offset) { i, m in
                                     Text("\(i + 1). \(store.config.limit(m)?.name ?? m)")
                                         .font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
@@ -98,12 +107,16 @@ struct AIProviderSettings: View {
                             }
                         }
                     }
+                } label: {
+                    Text(store.config.localOnly ? "Advanced sorting thresholds" : "Advanced sorting thresholds & speed")
+                        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                        .onTapGesture { withAnimation { showAdvanced.toggle() } }
                 }
             }
         }
         .formStyle(.grouped)
         .task {
-            await refreshClaudeState()
+            spentToday = await store.side.spendUSD(day: QuotaDay.today, provider: "claude")
             await refreshGeminiKeys()
         }
         .onChange(of: store.config.aiProvider) { try? store.config.save() }
@@ -141,61 +154,10 @@ struct AIProviderSettings: View {
 
     @ViewBuilder private var claudeSections: some View {
         @Bindable var store = store
-        Section {
-            ViewThatFits(in: .horizontal) {
-                HStack {
-                    Image(systemName: hasClaudeKey ? "checkmark.seal.fill" : "key.slash")
-                        .foregroundStyle(hasClaudeKey ? Theme.leaf : Theme.marigold)
-                    Text(hasClaudeKey ? "Claude key saved securely in Keychain" : "No Claude key saved yet")
-                    Spacer()
-                    if hasClaudeKey {
-                        Button("Remove Key", role: .destructive) { removeClaudeKey() }
-                    }
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Image(systemName: hasClaudeKey ? "checkmark.seal.fill" : "key.slash")
-                            .foregroundStyle(hasClaudeKey ? Theme.leaf : Theme.marigold)
-                        Text(hasClaudeKey ? "Claude key saved securely in Keychain" : "No Claude key saved yet")
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if hasClaudeKey {
-                        Button("Remove Key", role: .destructive) { removeClaudeKey() }
-                    }
-                }
-            }
-            HStack(spacing: 8) {
-                SecureField(hasClaudeKey ? "Replace saved key…" : "Paste your Claude API key (sk-ant-…)", text: $claudeKeyDraft)
-                    .textFieldStyle(.roundedBorder)
-                Button("Save Key") { saveClaudeKey() }
-                    .disabled(claudeKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).count < 20)
-            }
-            ViewThatFits(in: .horizontal) {
-                HStack {
-                    Link("Get a key in Claude Console ↗", destination: URL(string: "https://platform.claude.com/settings/keys")!)
-                        .font(.system(size: Theme.sz(12)))
-                    Spacer()
-                    if let claudeKeyStatus {
-                        Text(claudeKeyStatus).font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
-                    }
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Link("Get a key in Claude Console ↗", destination: URL(string: "https://platform.claude.com/settings/keys")!)
-                        .font(.system(size: Theme.sz(12)))
-                    if let claudeKeyStatus {
-                        Text(claudeKeyStatus).font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
-                    }
-                }
-            }
-        } header: {
-            Text("Claude API key")
-        } footer: {
-            Text("Your key is stored only in macOS Keychain on this Mac and never written to plain text files.")
-                .font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
-        }
+        ClaudeKeysSection()
 
         Section("Claude model") {
-            ForEach(ClaudeModels.catalog) { m in
+            ForEach(ClaudeModels.offered(selected: store.config.claudeModel)) { m in
                 let selected = store.config.claudeModel == m.id
                 Button {
                     store.config.claudeModel = m.id
@@ -214,7 +176,7 @@ struct AIProviderSettings: View {
                                             .background(Theme.indigo.opacity(0.14), in: Capsule()).foregroundStyle(Theme.indigo)
                                     }
                                     Spacer()
-                                    Text(String(format: "$%g / $%g per M", m.input, m.output))
+                                    Text(String(format: "$%.2f in · $%.2f out per million tokens", m.input, m.output))
                                         .font(.system(size: Theme.sz(11)).monospacedDigit()).foregroundStyle(.secondary)
                                 }
                                 VStack(alignment: .leading, spacing: 3) {
@@ -226,7 +188,7 @@ struct AIProviderSettings: View {
                                                 .background(Theme.indigo.opacity(0.14), in: Capsule()).foregroundStyle(Theme.indigo)
                                         }
                                     }
-                                    Text(String(format: "$%g / $%g per M", m.input, m.output))
+                                    Text(String(format: "$%.2f in · $%.2f out per million tokens", m.input, m.output))
                                         .font(.system(size: Theme.sz(11)).monospacedDigit()).foregroundStyle(.secondary)
                                 }
                             }
@@ -250,32 +212,25 @@ struct AIProviderSettings: View {
                     .accessibilityLabel("Daily spending limit")
                     .multilineTextAlignment(.trailing).frame(minWidth: 90, maxWidth: Theme.sz(110))
             }
-            LabeledContent("Spent today") {
-                Text(spentToday.map { String(format: "$%.2f", $0) } ?? "…").monospacedDigit()
-            }
-            FlowLayout(spacing: 10) {
-                Button(testingClaude ? "Testing…" : "Test Key") { runClaudeTest() }
-                    .disabled(!hasClaudeKey || testingClaude)
-                if let claudeTestResult {
-                    Text(claudeTestResult).font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+            LabeledContent("Used today") {
+                HStack(spacing: 10) {
+                    Text(spentToday.map(\.usdText) ?? "…").monospacedDigit()
+                    Button("See AI Usage…") { openWindow(id: "usage") }
                 }
             }
         } header: {
-            Text("Spending & connection test")
+            Text("Spending")
         } footer: {
-            Text("Analysis stops automatically for the day once the limit is reached (0 = no limit). Test Key sends one tiny grey square (~1¢) to verify your key and model.")
+            Text(store.config.claudeDailyBudget > 0
+                 ? "Checking stops for the day when all your keys together reach this limit. It starts again at \(QuotaDay.nextReset.formatted(date: .omitted, time: .shortened))."
+                 : "0 means no limit: checking never stops by itself. Set an amount to be safe.")
                 .font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
         }
     }
 
     @ViewBuilder private var geminiSections: some View {
         @Bindable var store = store
-        Section {
-            if store.config.accounts.isEmpty {
-                Text("No Google AI Studio accounts added yet. Paste a free API key below to get started.")
-                    .font(.system(size: Theme.sz(12))).foregroundStyle(.secondary)
-            }
+        if !store.config.accounts.isEmpty { Section {
             ForEach($store.config.accounts) { $a in
                 let has = keyPresent[a.id] ?? false
                 ViewThatFits(in: .horizontal) {
@@ -284,8 +239,7 @@ struct AIProviderSettings: View {
                             .accessibilityLabel("Enable \(a.label)")
                         VStack(alignment: .leading, spacing: 2) {
                             Text(a.label).fontWeight(.medium)
-                            Text([a.id, a.projectId].compactMap { $0 }.joined(separator: ", "))
-                                .font(.system(size: Theme.sz(10.5))).foregroundStyle(.secondary)
+                            if let detail = a.detail { Text(detail).font(.system(size: Theme.sz(10.5))).foregroundStyle(.secondary) }
                         }
                         Spacer()
                         Label(has ? "Key saved" : "No key", systemImage: has ? "key.fill" : "key.slash")
@@ -299,8 +253,7 @@ struct AIProviderSettings: View {
                                 .accessibilityLabel("Enable \(a.label)")
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(a.label).fontWeight(.medium)
-                                Text([a.id, a.projectId].compactMap { $0 }.joined(separator: ", "))
-                                    .font(.system(size: Theme.sz(10.5))).foregroundStyle(.secondary)
+                                if let detail = a.detail { Text(detail).font(.system(size: Theme.sz(10.5))).foregroundStyle(.secondary) }
                             }
                         }
                         FlowLayout(spacing: 10) {
@@ -325,92 +278,27 @@ struct AIProviderSettings: View {
         } header: {
             Text("Google AI Studio accounts")
         } footer: {
-            Text("Free-tier keys are rotated automatically: each request uses the account with the most daily quota left.")
+            Text("Each key has a free daily allowance. With several, Keepwise uses the one with the most left.")
                 .font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
-        }
+        } }
 
-        Section("Add a free Gemini key") {
-            TextField("Short name", text: $newID, prompt: Text("e.g. personal"))
-            TextField("Label (optional)", text: $newLabel, prompt: Text("e.g. Gmail address"))
+        Section("Add a Gemini key") {
+            TextField("Name", text: $newLabel, prompt: Text("e.g. Personal"))
             SecureField("API key", text: $newKey, prompt: Text("Paste key from Google AI Studio"))
-            ViewThatFits(in: .horizontal) {
-                HStack {
-                    Link("Get a free key in Google AI Studio ↗", destination: URL(string: "https://aistudio.google.com/apikey")!)
-                        .font(.system(size: Theme.sz(12)))
-                    Spacer()
-                    if !geminiStatus.isEmpty {
-                        Text(geminiStatus).font(.system(size: Theme.sz(11))).foregroundStyle(.secondary)
-                    }
-                    Button("Save Key") { addGeminiAccount() }
-                        .disabled(newID.trimmingCharacters(in: .whitespaces).isEmpty || newKey.trimmingCharacters(in: .whitespacesAndNewlines).count < 25)
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    Link("Get a free key in Google AI Studio ↗", destination: URL(string: "https://aistudio.google.com/apikey")!)
-                        .font(.system(size: Theme.sz(12)))
-                    FlowLayout(spacing: 10) {
-                        Button("Save Key") { addGeminiAccount() }
-                            .disabled(newID.trimmingCharacters(in: .whitespaces).isEmpty || newKey.trimmingCharacters(in: .whitespacesAndNewlines).count < 25)
-                        if !geminiStatus.isEmpty {
-                            Text(geminiStatus).font(.system(size: Theme.sz(11))).foregroundStyle(.secondary)
-                        }
-                    }
+                .onChange(of: newKey) { geminiProblem = nil; if !newKey.isEmpty { geminiStatus = "" } }
+            if let geminiProblem {
+                Label(geminiProblem.text, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.brick)
+                    .font(.system(size: Theme.sz(12))).fixedSize(horizontal: false, vertical: true)
+            }
+            FlowLayout(spacing: 12) {
+                Button(geminiProblem?.canSaveAnyway == true ? "Save Anyway" : "Check and Save") { addGeminiAccount() }
+                    .disabled(AIKeySetup.clean(newKey).count < 20 || geminiStatus == "Checking…")
+                Link("Get a free key in Google AI Studio ↗", destination: AIProvider.gemini.keyPage)
+                    .font(.system(size: Theme.sz(12))).padding(.vertical, 4)
+                if !geminiStatus.isEmpty {
+                    Text(geminiStatus).font(.system(size: Theme.sz(12))).foregroundStyle(.secondary).padding(.vertical, 4)
                 }
             }
-        }
-    }
-
-    private func refreshClaudeState() async {
-        hasClaudeKey = await Task.detached(priority: .userInitiated) { KeyStore.anthropicKey != nil }.value
-        spentToday = await store.reader.spendUSD(day: QuotaDay.today, provider: "claude")
-    }
-
-    private func saveClaudeKey() {
-        let key = claudeKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { return }
-        claudeKeyStatus = "Saving…"
-        Task {
-            let ok = await Task.detached(priority: .userInitiated) {
-                KeyStore.save(key, for: "default", service: KeyStore.anthropicService)
-            }.value
-            if ok {
-                claudeKeyDraft = ""
-                hasClaudeKey = true
-                claudeKeyStatus = "Saved to Keychain."
-            } else {
-                claudeKeyStatus = "Couldn't save to Keychain."
-            }
-        }
-    }
-
-    private func removeClaudeKey() {
-        Task {
-            await Task.detached(priority: .userInitiated) {
-                KeyStore.delete("default", service: KeyStore.anthropicService)
-            }.value
-            hasClaudeKey = false
-            claudeKeyStatus = "Key removed."
-        }
-    }
-
-    private func runClaudeTest() {
-        testingClaude = true; claudeTestResult = nil
-        let model = store.config.claudeModel, effort = store.config.claudeEffort
-        Task {
-            let key = await Task.detached(priority: .userInitiated) { KeyStore.anthropicKey }.value
-            guard let key else { hasClaudeKey = false; testingClaude = false; claudeTestResult = "No key saved."; return }
-            let msg: String = await Task.detached {
-                do {
-                    let r = try await ClaudeClient().selfTest(model: model, key: key, effort: effort)
-                    let usd = ClaudeModels.cost(model: r.model, input: r.usage.input, output: r.usage.output,
-                                                cacheRead: r.usage.cacheRead, cacheWrite: r.usage.cacheWrite)
-                    try? Database().addSpend(day: QuotaDay.today, provider: "claude", model: r.model, input: r.usage.input,
-                                             output: r.usage.output, cacheRead: r.usage.cacheRead,
-                                             cacheWrite: r.usage.cacheWrite, usd: usd)
-                    return String(format: "Connected! %@ responded (cost $%.4f).", r.model.friendlyModel, usd)
-                } catch { return "Test failed: \(error.localizedDescription)" }
-            }.value
-            claudeTestResult = msg; testingClaude = false
-            spentToday = await store.reader.spendUSD(day: QuotaDay.today, provider: "claude")
         }
     }
 
@@ -422,20 +310,20 @@ struct AIProviderSettings: View {
     }
 
     private func addGeminiAccount() {
-        let id = newID.trimmingCharacters(in: .whitespaces)
-        let key = newKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        let label = newLabel.trimmingCharacters(in: .whitespaces)
-        geminiStatus = "Saving…"
+        let key = AIKeySetup.clean(newKey), force = geminiProblem?.canSaveAnyway == true
+        let typed = newLabel.trimmingCharacters(in: .whitespaces)
+        let label = typed.isEmpty ? "Key \(store.config.accounts.count + 1)" : typed
+        // The same name again replaces that account's key.
+        let id = store.config.accounts.first { $0.label.lowercased() == label.lowercased() || $0.id.lowercased() == label.lowercased() }?.id
+            ?? Account.newID(for: label, taken: store.config.accounts.map(\.id))
+        let others = store.config.accounts.filter { $0.id != id }.map { ($0.id, $0.label) }
+        geminiStatus = "Checking…"; geminiProblem = nil
         Task {
-            let ok = await Task.detached(priority: .userInitiated) { KeyStore.save(key, for: id) }.value
-            guard ok else { geminiStatus = "Couldn't save to Keychain."; return }
-            if let i = store.config.accounts.firstIndex(where: { $0.id == id }) {
-                store.config.accounts[i].label = label.isEmpty ? id : label
-            } else {
-                store.config.accounts.append(Account(id: id, label: label.isEmpty ? id : label))
-            }
+            geminiProblem = await AIKeySetup.save(key, for: .gemini, id: id, others: others, model: "", force: force)
+            guard geminiProblem == nil else { geminiStatus = ""; return }
+            if !store.config.accounts.contains(where: { $0.id == id }) { store.config.accounts.append(Account(id: id, label: label)) }
             try? store.config.save()
-            newKey = ""; newID = ""; newLabel = ""; geminiStatus = "Saved \(id)."
+            newKey = ""; newLabel = ""; geminiStatus = "Saved “\(label)”."
             await refreshGeminiKeys()
         }
     }
@@ -449,20 +337,10 @@ struct AIProviderSettings: View {
                 var out: [String] = []
                 for acct in enabled {
                     guard let key = KeyStore.key(for: acct.id) else {
-                        out.append("\(acct.id): no key")
+                        out.append("\(acct.label): no key saved")
                         continue
                     }
-                    var req = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models")!)
-                    req.setValue(key, forHTTPHeaderField: "x-goog-api-key")
-                    req.timeoutInterval = 15
-                    do {
-                        try AppConfig.requireNetwork()
-                        let (_, resp) = try await URLSession.shared.data(for: req)
-                        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                        out.append(code == 200 ? "\(acct.id): OK" : "\(acct.id): HTTP \(code)")
-                    } catch {
-                        out.append("\(acct.id): offline/error")
-                    }
+                    out.append("\(acct.label): " + (await AIKeySetup.verify(key, for: .gemini, model: "")?.text ?? "works"))
                 }
                 return out
             }.value
@@ -509,7 +387,7 @@ struct PeopleAndProtectionSettings: View {
             Section {
                 Toggle("Protect photos of core family and people close to them", isOn: $store.config.protection.protectImportant)
                 Picker("When a protected photo is suggested for cleanup", selection: $store.config.protection.askInsteadOfKeep) {
-                    Text("Ask me first (put it in Review)").tag(true)
+                    Text("Ask me first").tag(true)
                     Text("Always keep it").tag(false)
                 }
                 Toggle("Also protect photos where the person is only suggested", isOn: $store.config.protection.includeSuggestions)
@@ -538,7 +416,7 @@ struct PeopleAndProtectionSettings: View {
                     }
                 }
                 HStack {
-                    TextField("Add a name", text: $newPerson).onSubmit(addPerson)
+                    TextField("Add a name", text: $newPerson, prompt: Text("Add a name")).labelsHidden().textFieldStyle(.roundedBorder).onSubmit(addPerson)
                     Button("Protect", action: addPerson).disabled(newPerson.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
@@ -560,11 +438,11 @@ struct PeopleAndProtectionSettings: View {
                         }
                         .font(.system(size: Theme.sz(12), weight: .medium)).foregroundStyle(.white)
                         .padding(.leading, 9).padding(.trailing, 4).padding(.vertical, 3)
-                        .background(Theme.indigo, in: Capsule())
+                        .solidBackground(Theme.indigo, in: Capsule())
                     }
                 }
                 HStack {
-                    TextField("Add a tag", text: $newTag).onSubmit(addTag)
+                    TextField("Add a tag", text: $newTag, prompt: Text("Add a tag")).labelsHidden().textFieldStyle(.roundedBorder).onSubmit(addTag)
                     Button("Add", action: addTag).disabled(newTag.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
@@ -577,11 +455,11 @@ struct PeopleAndProtectionSettings: View {
                             store.config.faceModelSetting = newValue.isEmpty ? nil : newValue
                         }
                     })) {
-                    Text("Automatic (best installed)").tag("")
+                    Text(FaceEmbedder.anyInstalled ? "Automatic (best installed)" : "None installed").tag("")
                     ForEach(FaceEmbedder.catalog) { m in
                         let installed = FaceEmbedder.isInstalled(m.id)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(m.title + (installed ? "" : " — not installed"))
+                            Text(m.title + (installed ? "" : " (not installed)"))
                             Text(m.summary).font(.system(size: Theme.sz(11))).foregroundStyle(.secondary)
                         }
                         .tag(m.id)
@@ -594,7 +472,9 @@ struct PeopleAndProtectionSettings: View {
             } header: {
                 Text("On-device face recognition")
             } footer: {
-                Text("Runs completely on this Mac — no faces are ever uploaded. Switching models re-reads faces once automatically.")
+                Text(FaceEmbedder.anyInstalled
+                     ? "Runs completely on this Mac. No faces are ever uploaded. Switching models reads the faces again, once."
+                     : "Keepwise finds faces, but needs a face model to tell people apart, and this copy came without one. The guide on GitHub explains how to add one.")
                     .font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
             }
         }
@@ -628,27 +508,28 @@ struct ScanKindsSettings: View {
             Section {
                 ForEach(MediaKind.allCases, id: \.self) { k in
                     let isOnly = store.config.scanKinds.count == 1 && store.config.scanKinds.contains(k)
-                    Toggle(isOn: Binding(
-                        get: { store.config.scanKinds.contains(k) },
-                        set: { on in
-                            var s = store.config.scanKinds
-                            if on { s.insert(k) } else if s.count > 1 { s.remove(k) }
-                            store.config.scanKinds = s
-                            try? store.config.save()
-                        })) {
-                        HStack(spacing: 10) {
-                            Image(systemName: k.symbol).foregroundStyle(k.tint).frame(width: 18)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(k.title)
-                                Text(k.detail).font(.system(size: Theme.sz(11))).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            if let n = store.kindCounts.first(where: { $0.0 == k })?.1 {
-                                Text("\(n.formatted()) in library").font(.system(size: Theme.sz(11)).monospacedDigit()).foregroundStyle(.secondary)
-                            }
+                    HStack(spacing: 10) {
+                        Image(systemName: k.symbol).foregroundStyle(k.tint).frame(width: 18).accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(k.title)
+                            Text(k.detail).font(.system(size: Theme.sz(11))).foregroundStyle(.secondary)
                         }
+                        Spacer()
+                        // The counts follow the folders in view, so they're only the library's when all of it is.
+                        if store.scopeFolder == nil, store.hiddenFolders.isEmpty, let n = store.kindCounts.first(where: { $0.0 == k })?.1 {
+                            Text("\(n.formatted()) in library").font(.system(size: Theme.sz(11)).monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                        Toggle(k.title, isOn: Binding(
+                            get: { store.config.scanKinds.contains(k) },
+                            set: { on in
+                                var s = store.config.scanKinds
+                                if on { s.insert(k) } else if s.count > 1 { s.remove(k) }
+                                store.config.scanKinds = s
+                                try? store.config.save()
+                            }))
+                            .labelsHidden()
+                            .disabled(isOnly)
                     }
-                    .disabled(isOnly)
                 }
             } header: {
                 Text("Scan these kinds of file")
@@ -670,6 +551,14 @@ struct AboutSettings: View {
     @State private var restoring: (url: URL, name: String, date: Date)?
     @State private var restoreStatus: String?
     @State private var lastSnapshot: String?
+
+    /// "2026-12-22" as people write it, with today and yesterday by name.
+    private static func day(_ stamp: String) -> String {
+        let read = DateFormatter(); read.locale = Locale(identifier: "en_US_POSIX"); read.dateFormat = "yyyy-MM-dd"
+        guard let d = read.date(from: stamp) else { return stamp }
+        let show = DateFormatter(); show.dateStyle = .medium; show.doesRelativeDateFormatting = true
+        return show.string(from: d)
+    }
     @State private var checkingBackup = false
     @AppStorage("restoreOnLaunch." + Keepwise.defaultDatabaseURL.path) private var pendingRestore = ""
 
@@ -702,7 +591,7 @@ struct AboutSettings: View {
             }
 
             Section {
-                LabeledContent("Last snapshot") { Text(lastSnapshot ?? "Not yet (made once a day)").foregroundStyle(.secondary) }
+                LabeledContent("Last snapshot") { Text(lastSnapshot.map(Self.day) ?? "Not yet (made once a day)").foregroundStyle(.secondary) }
                 LabeledContent("Also copy it to") {
                     ViewThatFits(in: .horizontal) {
                         HStack {
@@ -732,7 +621,7 @@ struct AboutSettings: View {
             } header: {
                 Text("Daily snapshot")
             } footer: {
-                Text("Once a day Keepwise keeps a copy of your library (choices, AI results, people), the newest 7 days. Choose a folder that Google Drive or iDrive backs up, and a copy also leaves this Mac. Your photos are not copied, only the library.")
+                Text("Once a day Keepwise saves a copy of your library: choices, AI results and people, not the photos themselves. The newest 7 are kept. Choose a folder that iCloud Drive, Google Drive or another backup covers to have a copy outside this Mac too.")
                     .font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
             }
 
@@ -749,7 +638,7 @@ struct AboutSettings: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Thumbnail cache")
-                        Text(cacheBytes.map { $0 > 0 ? "\($0.bytesText) on disk (auto-capped at 500 MB)" : "Empty" } ?? "Calculating…")
+                        Text(cacheBytes.map { $0 > 0 ? "\($0.bytesText) on disk, kept under 500 MB" : "Empty" } ?? "Calculating…")
                             .font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -772,10 +661,14 @@ struct AboutSettings: View {
 
             Section {
                 if !pendingRestore.isEmpty {
-                    Text("Restore scheduled for the next launch. Close other Keepwise apps and MCP clients, then quit and reopen Keepwise.")
-                    Button("Cancel Scheduled Restore") {
-                        UserDefaults.standard.removeObject(forKey: "restoreOnLaunch." + Keepwise.defaultDatabaseURL.path)
-                        restoreStatus = nil
+                    Text("Your library goes back to the safety copy when Keepwise next opens. If another app uses Keepwise, such as Claude, quit it first.")
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Button("Restart Now") { AppRestart.now() }
+                        Button("Cancel Scheduled Restore") {
+                            UserDefaults.standard.removeObject(forKey: "restoreOnLaunch." + Keepwise.defaultDatabaseURL.path)
+                            restoreStatus = nil
+                        }
                     }
                 }
                 if backups.isEmpty {
@@ -807,7 +700,7 @@ struct AboutSettings: View {
             }
 
             Section {
-                Text("Original photos and files are never edited or deleted. Use Activity & Recovery to put moved files back. Recover trashed files in Finder before emptying Trash. The command-line tool and MCP server share this database.")
+                Text("Original photos and files are never edited or deleted. Use Activity & Recovery to put moved files back. Recover trashed files in Finder before emptying the Trash. The keepwise command and the Claude connection use this same library.")
                     .font(.system(size: Theme.sz(12))).foregroundStyle(.secondary)
             }
         }
@@ -822,10 +715,11 @@ struct AboutSettings: View {
         .confirmationDialog("Restore safety copy from \(restoring?.date.formatted(date: .abbreviated, time: .shortened) ?? "")?",
                             isPresented: Binding(get: { restoring != nil }, set: { if !$0 { restoring = nil } }),
                             presenting: restoring) { item in
-            Button("Restore on Next Launch", role: .destructive) { restoreBackup(item.url) }
+            Button("Restart and Restore") { restoreBackup(item.url, now: true) }
+            Button("Restore Next Time Keepwise Opens") { restoreBackup(item.url) }
             Button("Cancel", role: .cancel) { restoring = nil }
         } message: { _ in
-            Text("Quit and reopen Keepwise to restore. It will verify this copy and back up your current library first. The restore stops if another Keepwise process is using the library.")
+            Text("Your choices, notes, people and AI results go back to how they were then. Your library as it is now is saved first, so you can come back to it. Photos and files on disk stay as they are. If another app uses Keepwise, such as Claude, quit it first.")
         }
     }
 
@@ -856,7 +750,7 @@ struct AboutSettings: View {
         }.value
     }
 
-    private func restoreBackup(_ backupURL: URL) {
+    private func restoreBackup(_ backupURL: URL, now: Bool = false) {
         checkingBackup = true
         restoreStatus = "Checking the safety copy…"
         Task {
@@ -865,6 +759,7 @@ struct AboutSettings: View {
                 try await Task.detached(priority: .userInitiated) { try LibraryRecovery.validate(backupURL) }.value
                 pendingRestore = backupURL.path
                 restoreStatus = nil
+                if now { AppRestart.now() }
             } catch {
                 restoreStatus = "Couldn’t schedule restore. \(error.localizedDescription)"
             }

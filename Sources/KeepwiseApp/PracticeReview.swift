@@ -1,4 +1,5 @@
 import SwiftUI
+import KeepwiseCore
 
 /// A self-contained walkthrough. Its illustrations and choices never touch the library.
 struct PracticeReview: View {
@@ -41,6 +42,14 @@ struct PracticeReview: View {
         ("An evening on the lake", "Unsure? Press → to Skip without changing (or R for Decide Later in full Review). Try ⌘Z to Undo."),
         ("A blurry second shot", "Mark for Cleanup (J) flags a photo for later. It stays where it is.")
     ]
+
+    private static func fill(_ action: Answer) -> Color {
+        switch action {
+        case .keep: Verdict.keep.buttonFill
+        case .skip: Verdict.document.buttonFill
+        default: Verdict.junk.buttonFill
+        }
+    }
 
     private func choose(_ action: Answer) {
         guard answers.count < Self.samples.count else { return }
@@ -139,8 +148,7 @@ struct PracticeReview: View {
                                     .font(.system(size: Theme.sz(14), weight: .semibold))
                                     .padding(.vertical, 5).padding(.horizontal, 4)
                                 }
-                                .buttonStyle(.borderedProminent)
-                                .tint(action == .keep ? Theme.leaf : action == .skip ? Theme.slate : Theme.brick)
+                                .mainButton(Self.fill(action))
                                 .help(action.explanation)
                             }
                         }
@@ -173,7 +181,7 @@ struct PracticeReview: View {
                 .padding(20)
             }
         }
-        .frame(minWidth: 540, idealWidth: 620, minHeight: 430, idealHeight: 560)
+        .frame(minWidth: 540, idealWidth: 620, minHeight: 430, idealHeight: 500)
     }
 }
 

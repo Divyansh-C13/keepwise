@@ -46,12 +46,20 @@ enum Theme {
 
     // Accessible foreground accents (≥ 5.4:1 on white in Light Mode, ≥ 7:1 on dark panels in Dark Mode).
     static let indigo   = dynamic(light: rgb(0x2E4A94), dark: rgb(0x8BA8F0), highContrastLight: rgb(0x1E3573), highContrastDark: rgb(0xA9C0FF))
+    /// Behind white text on main buttons: the accents above are light in Dark Mode, where white on them can't be read.
+    static let indigoFill = dynamic(light: rgb(0x2E4A94), dark: rgb(0x4B69C6), highContrastLight: rgb(0x1E3573), highContrastDark: rgb(0x3F5BB4))
     static let marigold = dynamic(light: rgb(0x9A5B00), dark: rgb(0xF4B858), highContrastLight: rgb(0x7A4700), highContrastDark: rgb(0xFFD07A))
     static let leaf     = dynamic(light: rgb(0x23693F), dark: rgb(0x70CC94), highContrastLight: rgb(0x185230), highContrastDark: rgb(0x8EE4B0))
     static let brick    = dynamic(light: rgb(0xA63030), dark: rgb(0xEC7D7D), highContrastLight: rgb(0x8A1F1F), highContrastDark: rgb(0xFFA0A0))
     static let slate    = dynamic(light: rgb(0x3B5B8C), dark: rgb(0x90B0DC), highContrastLight: rgb(0x27426B), highContrastDark: rgb(0xB0CBF2))
     static let mauve    = dynamic(light: rgb(0x6B4794), dark: rgb(0xBE9EE2), highContrastLight: rgb(0x523278), highContrastDark: rgb(0xD5BDF0))
     static let whatsapp = dynamic(light: rgb(0x146E46), dark: rgb(0x54CF96), highContrastLight: rgb(0x0D5434), highContrastDark: rgb(0x78E6B2))
+
+    /// Chart colours, in this order and never cycled. Checked for colour-blind separation between neighbours and for
+    /// contrast on `panel` in both appearances; charts using them also have a legend and a table.
+    static let series: [Color] = [(0x257DE0, 0x338CED), (0xF47230, 0xE76624), (0x00B894, 0x00A888), (0xF2A600, 0xD28E05), (0xEE7FAC, 0xE24D8B), (0x008A17, 0x0AAC23)]
+        .map { dynamic(light: rgb($0.0), dark: rgb($0.1)) }
+    static let seriesOther = dynamic(light: rgb(0x8A8D94), dark: rgb(0x85888F))
 
     /// The "lightbox" surface behind photos: slightly cooler than the window.
     static let lightbox = dynamic(light: rgb(0xEEF0F4), dark: rgb(0x16171B))
@@ -64,7 +72,7 @@ enum Theme {
     // Type
 
     /// Text size chosen in Settings (or with ⌘+ / ⌘−): every font in the app is multiplied by this.
-    static let textSizes: [(name: String, scale: CGFloat)] = [("Standard", 1.0), ("Large", 1.15), ("Larger", 1.3), ("Largest", 1.5), ("200%", 2.0)]
+    static let textSizes: [(name: String, scale: CGFloat)] = [("Standard", 1.0), ("Large", 1.15), ("Larger", 1.3), ("Very Large", 1.5), ("Largest", 2.0)]
     @MainActor static var textSizeIndex: Int { TextScaleStore.shared.index }
     @MainActor static var scale: CGFloat { TextScaleStore.shared.scale }
     /// A point size, grown to the chosen text size.
@@ -87,6 +95,9 @@ extension Verdict {
         case .duplicate: "Exact copy"
         }
     }
+
+    /// The name when it is Keepwise's suggestion, or a mix of suggestions and choices: "Decide Later" is only ever yours.
+    var suggestionName: String { self == .review ? "Needs a look" : displayName }
 
     var color: Color {
         switch self {
@@ -150,10 +161,10 @@ struct SortingBar: View {
 
     private var parts: [Part] {
         var out = Verdict.sortOrder.map {
-            Part(id: $0.rawValue, label: $0.displayName, symbol: $0.symbol, color: $0.color,
+            Part(id: $0.rawValue, label: $0.suggestionName, symbol: $0.symbol, color: $0.color,
                  count: store.counts[.verdict($0)] ?? 0, filter: .verdict($0))
         }
-        out.append(Part(id: "none", label: "No suggestion yet", symbol: "hourglass", color: Color.secondary.opacity(0.45),
+        out.append(Part(id: "none", label: "No suggestion", symbol: "hourglass", color: Color.secondary.opacity(0.45),
                         count: store.counts[.unanalysed] ?? 0, filter: .unanalysed))
         return out.filter { $0.count > 0 }
     }
@@ -193,7 +204,7 @@ struct SortingBar: View {
         }
         .buttonStyle(.plain)
         .help("\(p.label): \(p.count.formatted())")
-        .accessibilityLabel("\(p.label), \(p.count) items")
+        .accessibilityLabel("\(p.label), \(p.count.fileCountText)")
     }
 
     private func legend(_ p: Part) -> some View {
@@ -219,10 +230,12 @@ struct SortingBar: View {
 /// Small verdict chip used in the inspector and review screen.
 struct VerdictPill: View {
     let verdict: Verdict
+    /// Whether it is the person's own choice rather than a suggestion.
+    var chosen = true
     var body: some View {
         HStack(spacing: 4) {
             Image(systemName: verdict.symbol).font(.system(size: Theme.sz(10), weight: .bold))
-            Text(verdict.displayName)
+            Text(chosen ? verdict.displayName : verdict.suggestionName)
         }
         .font(.system(size: Theme.sz(11.5), weight: .semibold))
         .foregroundStyle(verdict.color)
@@ -242,26 +255,72 @@ struct Tag: View {
     }
 }
 
+/// Equal buttons in tidy rows.
+struct EvenRows: Layout {
+    var spacing: CGFloat = 6
+
+    /// Everything on one line if it fits, else in two equal columns, else one below the other: never three and a leftover.
+    private func columns(_ width: CGFloat, _ subviews: Subviews) -> Int {
+        let widest = subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+        return [subviews.count, 2].first { $0 > 0 && CGFloat($0) * widest + CGFloat($0 - 1) * spacing <= width } ?? 1
+    }
+    private func rows(_ width: CGFloat, _ subviews: Subviews) -> (cell: CGFloat, count: Int, heights: [CGFloat]) {
+        let n = columns(width, subviews), cell = max(0, (width - CGFloat(n - 1) * spacing) / CGFloat(n))
+        let heights = stride(from: 0, to: subviews.count, by: n).map { start in
+            subviews[start..<min(start + n, subviews.count)].map { $0.sizeThatFits(ProposedViewSize(width: cell, height: nil)).height }.max() ?? 0
+        }
+        return (cell, n, heights)
+    }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let natural = subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? (natural + spacing) * CGFloat(subviews.count) - spacing
+        let heights = rows(width, subviews).heights
+        return CGSize(width: max(0, width), height: heights.reduce(0, +) + spacing * CGFloat(max(0, heights.count - 1)))
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let r = rows(bounds.width, subviews)
+        var y = bounds.minY
+        for (row, height) in r.heights.enumerated() {
+            for column in 0..<r.count where row * r.count + column < subviews.count {
+                subviews[row * r.count + column].place(at: CGPoint(x: bounds.minX + CGFloat(column) * (r.cell + spacing), y: y),
+                                                       proposal: ProposedViewSize(width: r.cell, height: height))
+            }
+            y += height + spacing
+        }
+    }
+}
+
 /// Wrapping layout for tags and legends.
 struct FlowLayout: Layout {
     var spacing: CGFloat = 6
+
+    /// Items grouped into lines, each line centred on its tallest item so buttons, chips and links sit level.
+    private func lines(_ width: CGFloat, _ subviews: Subviews) -> [(items: [(index: Int, x: CGFloat, size: CGSize)], height: CGFloat)] {
+        var out: [(items: [(index: Int, x: CGFloat, size: CGSize)], height: CGFloat)] = []
+        var x: CGFloat = 0
+        for (i, s) in subviews.enumerated() {
+            let size = s.sizeThatFits(.unspecified)
+            if out.isEmpty || (x > 0 && x + size.width > width) { out.append((items: [], height: 0)); x = 0 }
+            out[out.count - 1].items.append((index: i, x: x, size: size))
+            out[out.count - 1].height = max(out[out.count - 1].height, size.height)
+            x += size.width + spacing
+        }
+        return out
+    }
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? .infinity
-        var x: CGFloat = 0, y: CGFloat = 0, lineH: CGFloat = 0, maxX: CGFloat = 0
-        for s in subviews {
-            let sz = s.sizeThatFits(.unspecified)
-            if x > 0, x + sz.width > width { x = 0; y += lineH + spacing; lineH = 0 }
-            x += sz.width + spacing; lineH = max(lineH, sz.height); maxX = max(maxX, x - spacing)
-        }
-        return CGSize(width: min(maxX, width), height: y + lineH)
+        let all = lines(width, subviews)
+        let widest = all.compactMap { $0.items.last.map { $0.x + $0.size.width } }.max() ?? 0
+        return CGSize(width: min(widest, width), height: all.reduce(0) { $0 + $1.height } + spacing * CGFloat(max(0, all.count - 1)))
     }
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX, y = bounds.minY, lineH: CGFloat = 0
-        for s in subviews {
-            let sz = s.sizeThatFits(.unspecified)
-            if x > bounds.minX, x + sz.width > bounds.maxX { x = bounds.minX; y += lineH + spacing; lineH = 0 }
-            s.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(sz))
-            x += sz.width + spacing; lineH = max(lineH, sz.height)
+        var y = bounds.minY
+        for line in lines(bounds.width, subviews) {
+            for item in line.items {
+                subviews[item.index].place(at: CGPoint(x: bounds.minX + item.x, y: y + (line.height - item.size.height) / 2),
+                                           proposal: ProposedViewSize(item.size))
+            }
+            y += line.height + spacing
         }
     }
 }
@@ -288,6 +347,10 @@ extension String {
 extension MediaRecord {
     /// Plain-language explanation of the AI verdict, built from the stored decision probabilities.
     var verdictExplanation: String? {
+        if let p = folderPurpose, (ai?.decision != nil ? ai?.verdictReasons : autoReasons)?.first?.hasPrefix("in a folder you marked") == true {
+            return p == .downloads ? "Suggested for cleanup because you marked this folder “\(p.title)” and nobody was found in the picture."
+                : "Kept because you marked this folder “\(p.title)”."
+        }
         if !kind.isVisualMedia {
             var reasons = ai?.decision != nil ? (ai?.verdictReasons ?? []) : (autoReasons ?? [])
             reasons = reasons.filter { !$0.hasPrefix("“") }
@@ -356,6 +419,48 @@ extension View {
     }
 }
 
+extension View {
+    /// The main button of a screen: white text on a fill dark enough to read it in Light and Dark Mode (≥ 5:1).
+    func mainButton(_ fill: Color = Theme.indigoFill) -> some View {
+        buttonStyle(.borderedProminent).tint(fill)
+    }
+
+    /// The accent for a whole window: light enough to read as text, with ticks on a fill dark enough to see them.
+    func appTint() -> some View { tint(Theme.indigo).toggleStyle(ReadableToggle()) }
+
+    /// For a DisclosureGroup or the page around it (not a sidebar: its sections would take the style too).
+    func opensFromTitle() -> some View { disclosureGroupStyle(TitleDisclosure()) }
+
+    /// A coloured backing for white text or symbols: always the accent's Light Mode shade, which white can be read on.
+    func solidBackground(_ color: Color, in shape: some Shape) -> some View {
+        background { shape.fill(color).environment(\.colorScheme, .light) }
+    }
+}
+
+/// Fold-outs open from anywhere on their title, not only from the small arrow.
+private struct TitleDisclosure: DisclosureGroupStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) { configuration.isExpanded.toggle() } } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "chevron.right").font(.system(size: Theme.sz(10), weight: .semibold)).foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(configuration.isExpanded ? 90 : 0)).accessibilityHidden(true)
+                    configuration.label
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).accessibilityValue(configuration.isExpanded ? "Open" : "Closed")
+            if configuration.isExpanded { configuration.content.frame(maxWidth: .infinity, alignment: .leading) }
+        }
+    }
+}
+
+private struct ReadableToggle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View { Toggle(configuration).tint(Theme.indigoFill) }
+}
+
 struct ScaledButton: ViewModifier {
     let size: CGFloat
     let weight: Font.Weight
@@ -367,7 +472,7 @@ struct ScaledButton: ViewModifier {
             content.buttonStyle(ScaledButtonStyle(prominent: prominent,
                                                   font: .system(size: (size * textScale.scale).rounded(), weight: weight)))
         } else if prominent {
-            content.buttonStyle(.borderedProminent)
+            content.mainButton()
         } else {
             content.buttonStyle(.bordered)
         }
@@ -385,17 +490,24 @@ struct ScaledButtonStyle: ButtonStyle {
         let prominent: Bool
         let font: Font
         @Environment(\.isEnabled) private var isEnabled
-        @Environment(\.colorScheme) private var scheme
         var body: some View {
             configuration.label
                 .font(font)
-                .foregroundStyle(prominent ? (scheme == .dark ? Color.black : Color.white) : Color.primary)
+                .foregroundStyle(prominent ? Color.white : Color.primary)
                 .padding(.horizontal, 12).padding(.vertical, 6)
-                .background(RoundedRectangle(cornerRadius: 8).fill(prominent ? Theme.indigo : Color.primary.opacity(0.1)))
+                .background(RoundedRectangle(cornerRadius: 8).fill(prominent ? Theme.indigoFill : Color.primary.opacity(0.1)))
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairline))
                 .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.45)
                 .contentShape(RoundedRectangle(cornerRadius: 8))
         }
+    }
+}
+
+extension NSAlert {
+    /// Asks on the window it belongs to, so the rest of the app keeps running; a floating alert only if no window is open.
+    @MainActor func answer() async -> NSApplication.ModalResponse {
+        guard let window = NSApp.libraryWindow, window.attachedSheet == nil else { return runModal() }
+        return await beginSheetModal(for: window)
     }
 }
 
@@ -405,6 +517,11 @@ enum TextSize {
         TextScaleStore.shared.index = min(max(TextScaleStore.shared.index + d, 0), Theme.textSizes.count - 1)
     }
     static func reset() { TextScaleStore.shared.index = 0 }
+}
+
+extension NSApplication {
+    /// The main Keepwise window, whichever window is in front.
+    var libraryWindow: NSWindow? { windows.first { $0.identifier?.rawValue.hasPrefix("main") == true && $0.isVisible } ?? mainWindow ?? keyWindow }
 }
 
 extension Int {

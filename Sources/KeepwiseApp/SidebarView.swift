@@ -13,7 +13,10 @@ struct SidebarView: View {
             Section {
                 row(.overview, "square.grid.3x3.topleft.filled", tint: Theme.indigo)
                 row(.all, "photo.on.rectangle.angled", tint: Theme.indigo)
-                smart(.needsEyes, always: true)
+                row(.needsEyes, "eye.circle.fill", tint: Theme.marigold)
+                if (store.counts[.postponed] ?? 0) > 0 || store.filter == .postponed {
+                    row(.postponed, "clock", tint: Theme.marigold)
+                }
                 if (store.counts[.verdict(.duplicate)] ?? 0) > 0 || store.filter == .verdict(.duplicate) {
                     row(.verdict(.duplicate), "square.on.square", tint: Theme.mauve)
                 }
@@ -32,7 +35,7 @@ struct SidebarView: View {
                 Section(header: SidebarHeader("Saved searches")) {
                     ForEach(store.savedSearches) { saved in
                         Button { store.openSearch(saved) } label: {
-                            Label(saved.name, systemImage: "bookmark")
+                            Label { Text(saved.name).font(.system(size: Theme.sz(13))) } icon: { Image(systemName: "bookmark") }
                                 .lineLimit(2)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(Rectangle())
@@ -42,7 +45,7 @@ struct SidebarView: View {
                     }
                 }
             }
-            Section(isExpanded: $libraryExpanded) {
+            if !store.isNew { Section(isExpanded: $libraryExpanded) {
                 row(.peopleMap, "person.2", tint: Theme.indigo)
                 if (store.counts[.paperwork] ?? 0) > 0 || store.filter == .paperwork {
                     smart(.paperwork, always: true)
@@ -51,22 +54,23 @@ struct SidebarView: View {
                     row(.verdict(.keep), "checkmark.circle", tint: Theme.leaf)
                 }
                 Button { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) { more.toggle() } } label: {
-                    Label(more ? "Fewer Filters" : "More Filters", systemImage: more ? "chevron.up" : "chevron.down")
+                    Label { Text(more ? "Fewer Filters" : "More Filters").font(.system(size: Theme.sz(13))) }
+                        icon: { Image(systemName: more ? "chevron.up" : "chevron.down").font(.system(size: Theme.sz(11))) }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain)
             } header: {
                 SidebarHeader("Library")
-            }
-            if more { filters }
-            Section(header: SidebarHeader("History & Recovery")) {
+            } }
+            if more && !store.isNew { filters }
+            if !store.isNew { Section(header: SidebarHeader("Activity")) {
                 Button {
                     store.activityTab = "recent"
                     openWindow(id: "activity")
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "clock.arrow.circlepath").foregroundStyle(Theme.indigo).frame(width: Theme.sz(18))
-                        Text("Recently Changed").lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                        Text("Recently Changed").font(.system(size: Theme.sz(13))).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 4)
                     }
                     .font(.system(size: Theme.sz(13)))
@@ -82,7 +86,7 @@ struct SidebarView: View {
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "arrow.uturn.backward.circle").foregroundStyle(Theme.leaf).frame(width: Theme.sz(18))
-                        Text("Recovery").lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                        Text("Recovery").font(.system(size: Theme.sz(13))).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 4)
                     }
                     .font(.system(size: Theme.sz(13)))
@@ -91,12 +95,29 @@ struct SidebarView: View {
                 }
                 .buttonStyle(.plain)
                 .help("Review files moved to Cleanup, put them back, or move them to Trash")
-            }
+
+                if store.config.cloudAISetUp {
+                    Button { openWindow(id: "usage") } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "chart.bar.xaxis").foregroundStyle(Theme.indigo).frame(width: Theme.sz(18))
+                            Text("AI Usage").font(.system(size: Theme.sz(13))).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 4)
+                        }
+                        .font(.system(size: Theme.sz(13)))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("What cloud AI checked and what it cost")
+                }
+            } }
         }
         .listStyle(.sidebar)
         // macOS sets the sidebar's row text itself; at the bigger text sizes ask it for its large rows.
         .environment(\.sidebarRowSize, Theme.textSizeIndex >= 1 ? .large : .medium)
-        .safeAreaInset(edge: .bottom, spacing: 0) { freedFooter }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) { UpdateCard(); if store.freedBytes > 0 { freedFooter } }
+        }
     }
 
     @ViewBuilder private var filters: some View {
@@ -108,8 +129,8 @@ struct SidebarView: View {
                     smart(.paperwork, always: true)
                 }
                 if (store.counts[.unanalysed] ?? 0) > 0 || store.filter == .unanalysed { row(.unanalysed, "hourglass", tint: .secondary) }
-                ForEach([Verdict.review, .document], id: \.self) { v in
-                    if (store.counts[.verdict(v)] ?? 0) > 0 || store.filter == .verdict(v) { row(.verdict(v), v.sidebarSymbol, tint: v.color) }
+                if (store.counts[.verdict(.document)] ?? 0) > 0 || store.filter == .verdict(.document) {
+                    row(.verdict(.document), Verdict.document.sidebarSymbol, tint: Verdict.document.color)
                 }
             }
             let issueRows = IssueKind.sidebarOrder.filter { (store.issueCounts[$0] ?? 0) > 0 }
@@ -143,12 +164,18 @@ struct SidebarView: View {
                     }
                 }
             }
-            Section(header: SidebarHeader("Found on this Mac")) {
-                row(.whatsapp, "message.fill", tint: Theme.whatsapp)
-                if (store.counts[.screenshots] ?? 0) > 0 { row(.screenshots, "iphone", tint: .secondary) }
-                row(.videos, "video.fill", tint: .secondary)
-                row(.people, "person.2.fill", tint: .secondary)
-                row(.located, "mappin.and.ellipse", tint: .secondary)
+            let details = [LibraryFilter.whatsapp, .screenshots, .people, .located].filter { (store.counts[$0] ?? 0) > 0 || store.filter == $0 }
+            if !details.isEmpty {
+                Section(header: SidebarHeader("Sources and details")) {
+                    ForEach(details, id: \.self) { f in
+                        switch f {
+                        case .whatsapp: row(f, "message.fill", tint: Theme.whatsapp)
+                        case .screenshots: row(f, "iphone", tint: .secondary)
+                        case .people: row(f, "person.2.fill", tint: .secondary)
+                        default: row(f, "mappin.and.ellipse", tint: .secondary)
+                        }
+                    }
+                }
             }
             if !store.categories.isEmpty {
                 Section(header: SidebarHeader("What's in them")) {
@@ -205,12 +232,12 @@ struct SidebarView: View {
             openWindow(id: "activity")
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: store.freedBytes > 0 ? "archivebox.fill" : "archivebox").foregroundStyle(Theme.leaf).font(.system(size: Theme.sz(13)))
+                Image(systemName: "archivebox.fill").foregroundStyle(Theme.leaf).font(.system(size: Theme.sz(13)))
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(store.freedBytes > 0 ? store.freedBytes.bytesText : "Nothing moved to Cleanup")
-                        .font(Theme.caption(store.freedBytes > 0 ? 16 : 13, weight: .semibold)).monospacedDigit()
+                    Text(store.freedBytes.bytesText)
+                        .font(Theme.caption(16, weight: .semibold)).monospacedDigit()
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(store.freedBytes > 0 ? "moved to Cleanup · Open Recovery" : "Open Activity & Recovery")
+                    Text("moved to Cleanup · Open Recovery")
                         .font(.system(size: Theme.sz(10.5))).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -241,8 +268,9 @@ struct SidebarView: View {
 
     private func label(_ title: String, icon: String, count: Int?, tint: Color = .secondary, bytes: Int64? = nil) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: icon).foregroundStyle(tint).frame(width: Theme.sz(18))
-            Text(title).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            RowIcon(name: icon, tint: tint)
+            // The font sits on the text itself: macOS gives a sidebar row's plain text its own size.
+            Text(title).font(.system(size: Theme.sz(13))).lineLimit(2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             if let bytes, bytes > 0, (count ?? 0) > 0 {
                 Text(bytes.bytesText).font(.system(size: Theme.sz(10.5)).monospacedDigit()).foregroundStyle(.tertiary).lineLimit(1)
@@ -282,6 +310,21 @@ extension SidebarView {
 }
 
 extension MediaKind {
+    /// One file of this kind, as VoiceOver says it.
+    var spokenName: String {
+        switch self {
+        case .photo: "photo"
+        case .video: "video"
+        case .document: "document"
+        case .spreadsheet: "spreadsheet"
+        case .presentation: "presentation"
+        case .text: "text file"
+        case .audio: "audio"
+        case .archive: "archive"
+        case .installer: "installer"
+        case .other: "file"
+        }
+    }
     var symbol: String {
         switch self {
         case .photo: "photo"
@@ -425,4 +468,15 @@ struct SidebarHeader: View {
     let title: String
     init(_ title: String) { self.title = title }
     var body: some View { Text(title).font(.system(size: Theme.sz(11), weight: .semibold)) }
+}
+
+/// A sidebar icon: white on the blue of the chosen row, where a dark tint would disappear.
+private struct RowIcon: View {
+    @Environment(\.backgroundProminence) private var prominence
+    let name: String
+    let tint: Color
+    var body: some View {
+        Image(systemName: name).foregroundStyle(prominence == .increased ? Color.white : tint)
+            .frame(width: Theme.sz(18)).accessibilityHidden(true)
+    }
 }

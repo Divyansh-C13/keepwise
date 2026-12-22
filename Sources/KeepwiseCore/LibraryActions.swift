@@ -33,6 +33,18 @@ public enum LibraryActions {
     }
 
     /// Rejects dangerous system or user-root destinations (e.g., `/`, `~`, `~/.Trash`, `/System`, `~/Library`).
+    public static let cleanupFolderName = "Keepwise Cleanup"
+
+    /// Where to offer to move these files: the folder used last time if it is on the same drive as they are, else a
+    /// "Keepwise Cleanup" folder at the top of that drive (your home folder on the Mac's own disk). Staying on the
+    /// drive makes a move instant, and never fills the Mac with files from a bigger disk.
+    public static func suggestedCleanupFolder(for paths: [String], used: [String],
+                                              exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> URL {
+        let drive = paths.first.flatMap(DriveRecovery.volume)
+        if let last = used.first(where: { DriveRecovery.volume($0) == drive && exists($0) }) { return URL(fileURLWithPath: last, isDirectory: true) }
+        return URL(fileURLWithPath: drive ?? NSHomeDirectory(), isDirectory: true).appendingPathComponent(cleanupFolderName, isDirectory: true)
+    }
+
     public static func destinationRejectionReason(_ destination: URL) -> String? {
         let std = destination.standardizedFileURL.path
         let resolved = destination.resolvingSymlinksInPath().standardizedFileURL.path
@@ -173,8 +185,10 @@ public enum LibraryActions {
     /// An exact copy may go only if its original stays: still on disk, not missing or moved, not in this
     /// batch, and verified byte-identical with a full SHA-256.
     /// Never offered: files Keepwise already moved, files missing from disk, files already inside `destination`.
+    /// `wholeGroup`: the files come from a list as a whole, not picked one by one, so any that Keepwise itself
+    /// suggests keeping stay (a copy may still go: its original is what stays).
     public static func partition(_ paths: [String], db: Database, destination: URL? = nil,
-                                 captureFingerprints: Bool = false) throws -> Partition {
+                                 captureFingerprints: Bool = false, wholeGroup: Bool = false) throws -> Partition {
         let normalizedBatch = Set(paths.flatMap { [URL(fileURLWithPath: $0).standardizedFileURL.path, Keepwise.canonicalPath($0)] })
         let fm = FileManager.default
         let dest = destination.map { Keepwise.canonicalPath($0.path) + "/" }
@@ -186,20 +200,23 @@ public enum LibraryActions {
             let p = Keepwise.canonicalPath(rawPath)
             guard seen.insert(p).inserted else { continue }
             try Task.checkCancellation()
-            if let dest, (p + "/").hasPrefix(dest) { out.skipped.append(.init(path: rawPath, reason: "already in the destination folder")); continue }
+            if let dest, (p + "/").hasPrefix(dest) { out.skipped.append(.init(path: rawPath, reason: "Already in that folder.")); continue }
             let std = URL(fileURLWithPath: rawPath).standardizedFileURL.path
             guard let r = try db.record(path: rawPath) ?? db.record(path: p) ?? db.record(path: std) else {
-                out.skipped.append(.init(path: rawPath, reason: "not in Keepwise library"))
+                out.skipped.append(.init(path: rawPath, reason: "Not in your Keepwise library."))
                 continue
             }
-            if r.movedTo != nil { out.skipped.append(.init(path: r.path, reason: "already moved by Keepwise")); continue }
-            if r.missing == true || !fm.fileExists(atPath: r.path) { out.skipped.append(.init(path: r.path, reason: "missing from disk")); continue }
+            if r.movedTo != nil { out.skipped.append(.init(path: r.path, reason: "Keepwise already moved it.")); continue }
+            if r.missing == true || !fm.fileExists(atPath: r.path) { out.skipped.append(.init(path: r.path, reason: "Not found. It may have been moved or deleted, or its drive isn’t connected.")); continue }
             let fileURL = URL(fileURLWithPath: r.path)
-            if isSymlink(fileURL) { out.skipped.append(.init(path: r.path, reason: "A symbolic link needs manual review.")); continue }
-            if isCloudPlaceholder(r, at: fileURL) { out.skipped.append(.init(path: r.path, reason: "Online-only cloud file — not downloaded.")); continue }
-            if let dest, (r.path + "/").hasPrefix(dest) { out.skipped.append(.init(path: r.path, reason: "already in the destination folder")); continue }
+            if isSymlink(fileURL) { out.skipped.append(.init(path: r.path, reason: "It only points to another file (a symbolic link). Look at it in Finder.")); continue }
+            if isCloudPlaceholder(r, at: fileURL) { out.skipped.append(.init(path: r.path, reason: "It is only online. Download it first.")); continue }
+            if let dest, (r.path + "/").hasPrefix(dest) { out.skipped.append(.init(path: r.path, reason: "Already in that folder.")); continue }
             if r.userVerdict == .keep {
-                out.skipped.append(.init(path: r.path, reason: "Marked Keep. Change your choice first to set it aside.")); continue
+                out.skipped.append(.init(path: r.path, reason: "You marked it Keep. Change your choice first.")); continue
+            }
+            if wholeGroup, r.userVerdict == nil, r.autoVerdict == .keep, r.exactDuplicateOf == nil {
+                out.skipped.append(.init(path: r.path, reason: "Keepwise suggests keeping it. Select the file itself to move it.")); continue
             }
             if let dest, dest.hasPrefix(Keepwise.canonicalPath(r.path) + "/") {
                 out.skipped.append(.init(path: r.path, reason: "The destination is inside this folder.")); continue
@@ -220,7 +237,7 @@ public enum LibraryActions {
             }
             if r.exactDuplicateOf != nil {
                 guard try verifiedCopy(r, notIn: normalizedBatch, db: db) else {
-                    out.skipped.append(.init(path: r.path, reason: "no verified original staying in place")); continue
+                    out.skipped.append(.init(path: r.path, reason: "It is a copy, and no original would stay. Leave one out of this list first.")); continue
                 }
             }
             if captureFingerprints {
@@ -240,7 +257,7 @@ public enum LibraryActions {
                     let side = r.unit == nil ? TakeoutSidecar.findOwned(for: fileURL) : nil
                     if let side {
                         guard !isSymlink(side), !CloudPlaceholder.isDataless(side), TakeoutSidecar.isSidecar(side) else {
-                            out.skipped.append(.init(path: r.path, reason: "Uncertain companion metadata. Review in Finder.")); continue
+                            out.skipped.append(.init(path: r.path, reason: "Another file seems to belong to it. Look at them in Finder.")); continue
                         }
                     }
                     let sideDigest = try side.map { try moveDigest($0) }
@@ -329,7 +346,7 @@ public enum LibraryActions {
         let todo = includeProtected ? split.movable + split.protected : split.movable
         if !includeProtected {
             result.protectedKept = split.protected.count
-            result.skipped += split.protected.map { Failure(path: $0, reason: "protected") }
+            result.skipped += split.protected.map { Failure(path: $0, reason: "Protected.") }
         }
         guard !todo.isEmpty else { return result }
 
@@ -357,13 +374,13 @@ public enum LibraryActions {
             do {
                 var isDir: ObjCBool = false
                 guard fm.fileExists(atPath: src.path, isDirectory: &isDir) else {
-                    result.skipped.append(.init(path: path, reason: "missing from disk")); continue
+                    result.skipped.append(.init(path: path, reason: "Not found. It may have been moved or deleted, or its drive isn’t connected.")); continue
                 }
                 if isSymlink(src) {
-                    result.skipped.append(.init(path: path, reason: "A symbolic link needs manual review.")); continue
+                    result.skipped.append(.init(path: path, reason: "It only points to another file (a symbolic link). Look at it in Finder.")); continue
                 }
                 if CloudPlaceholder.isDataless(src) {
-                    result.skipped.append(.init(path: path, reason: "Online-only cloud file — not downloaded.")); continue
+                    result.skipped.append(.init(path: path, reason: "It is only online. Download it first.")); continue
                 }
                 let size = isDir.boolValue ? treeSize(src) : fileSize(src)
                 if let why = volume.refusal(size: size, isDirectory: isDir.boolValue, at: src, destination: destination) {
@@ -397,7 +414,7 @@ public enum LibraryActions {
                 var sideDigest: String?
                 if let side {
                     guard !isSymlink(side), !CloudPlaceholder.isDataless(side), TakeoutSidecar.isSidecar(side) else {
-                        result.skipped.append(.init(path: path, reason: "Uncertain companion metadata. Review in Finder.")); continue
+                        result.skipped.append(.init(path: path, reason: "Another file seems to belong to it. Look at them in Finder.")); continue
                     }
                     sideDigest = try moveDigest(side)
                 }

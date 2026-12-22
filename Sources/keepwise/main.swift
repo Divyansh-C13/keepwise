@@ -12,8 +12,9 @@ import KeepwiseCore
 //   keepwise dupes [--db FILE] [--threshold 0.4]
 //   keepwise stats [--db FILE]
 //   keepwise show <file> [--db FILE]
-//   keepwise export <out.json> [--overwrite] [--include-private] [--db FILE]
+//   keepwise export <out.json | out.csv> [--overwrite] [--include-private] [--db FILE]
 //   keepwise folder reviewed|unreviewed <path> [--keep-rest]
+//   keepwise folder describe <path> [--type personal|project|samples|papers|downloads|none] [--about "…"] [--ai on|off]
 //   keepwise rank [--by priority|relevance|keep|size] [--asc] [--limit N] [--verdict X]
 //   keepwise queue [--limit N]            review queue grouped into clusters
 //   keepwise safe-to-clear [--paths]      junk with keep < 5%, not protected/sensitive, by reason
@@ -44,10 +45,41 @@ func confirmOrFail(_ prompt: String, assumeYes: Bool) {
 }
 
 let dbURL = option("--db").map { URL(fileURLWithPath: expand($0)) } ?? Keepwise.defaultDatabaseURL
-guard let command = args.first else {
-    print("usage: keepwise scan|analyze|quota|move|undo|reconnect|places|dupes|people|person|face-embed|face-eval|folders|folder|journal|maintenance|recheck|privacy-check|tag|untag|protect|unprotect|verdict|stats|show|search|export|rank|queue|safe-to-clear|expiring|suggest|score|rescore|score-check|score-plan|chapters …  (db: \(Keepwise.defaultDatabaseURL.path))")
-    exit(0)
-}
+let helpText = """
+Keepwise on the command line. It shares its library with the app and never changes or deletes your files;
+"move" puts files in a folder you choose, and "undo" brings them back.
+
+Start
+  scan <folder>                    read a folder or drive into the library
+  stats                            what the library holds
+  search <words>                   find files
+  show <file>                      everything known about one file
+
+Clean up
+  safe-to-clear [--paths]          files that look ready to go, by reason
+  dupes                            exact copies and similar shots
+  verdict <choice> <file>…         keep, review, junk, document or clear
+  move --to <folder> [<file>…]     move files (or --verdict junk) to a folder, after asking
+  undo <log file>                  put a move back
+
+People, places, folders
+  people, person, places, tag, untag, protect, unprotect
+  folders, folder reviewed <path>, reconnect </Volumes/Drive>
+
+AI (optional, uses your own keys; asks before anything is sent)
+  analyze [--limit N]              describe files and suggest what to do
+  usage                            what Claude has cost, by day and key
+  quota                            what is left of today's Gemini allowance
+
+More
+  export <file.json | file.csv>    write the library to a file, private items left out
+  rank, queue, expiring, suggest, chapters, recheck, maintenance, journal, privacy-check
+
+Add --db <file> to use another library. Run a command without its arguments to see how it is used.
+Library: \(dbURL.path)
+"""
+if args.isEmpty || args[0] == "help" || args.contains("--help") || args.contains("-h") { print(helpText); exit(0) }
+let command = args[0]
 args.removeFirst()
 
 let db: Database
@@ -106,9 +138,9 @@ case "dupes":
 case "stats":
     do {
         func n(_ sql: String) throws -> Int { (try db.query(sql).first?.values.first as? Int64).map(Int.init) ?? 0 }
-        let total = try n("SELECT COUNT(*) FROM media")
+        let total = try n("SELECT COUNT(*) FROM listing")
         print("files                     \(total)")
-        for r in try db.query("SELECT kind, COUNT(*) c FROM media GROUP BY kind ORDER BY c DESC") {
+        for r in try db.query("SELECT kind, COUNT(*) c FROM listing GROUP BY kind ORDER BY c DESC") {
             let k = (r["kind"] as? String).flatMap(MediaKind.init(rawValue:))
             let c = r["c"] as? Int64 ?? 0
             print("  " + (k?.title ?? "?").padding(toLength: 24, withPad: " ", startingAt: 0) + "\(c)")
@@ -117,25 +149,25 @@ case "stats":
         Scores.ensureIndexes(db: db)
         var bytes: [String: Int64] = [:]
         for r in try db.query(ScoreSQL.bytesByVerdict) { bytes[r["v"] as? String ?? "?"] = r["b"] as? Int64 ?? 0 }
-        for r in try db.query("SELECT COALESCE(verdict, CASE WHEN exact_dup_of IS NOT NULL THEN 'duplicate' ELSE 'not yet' END) v, COUNT(*) c FROM media GROUP BY v ORDER BY c DESC") {
+        for r in try db.query("SELECT COALESCE(verdict, CASE WHEN exact_dup_of IS NOT NULL THEN 'duplicate' ELSE 'not yet' END) v, COUNT(*) c FROM listing GROUP BY v ORDER BY c DESC") {
             let v = r["v"] as? String ?? "?"
             let c = r["c"] as? Int64 ?? 0
             print("  " + v.padding(toLength: 24, withPad: " ", startingAt: 0) + "\(c)".padding(toLength: 9, withPad: " ", startingAt: 0)
                   + (bytes[v].map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? ""))
         }
         print("")
-        print("camera originals          \(try n("SELECT COUNT(*) FROM media WHERE camera_original=1"))")
-        print("WhatsApp (score ≥ 0.5)    \(try n("SELECT COUNT(*) FROM media WHERE whatsapp>=0.5"))")
-        print("screenshots (≥ 0.5)       \(try n("SELECT COUNT(*) FROM media WHERE screenshot>=0.5"))")
+        print("camera originals          \(try n("SELECT COUNT(*) FROM listing WHERE camera_original=1"))")
+        print("WhatsApp (score ≥ 0.5)    \(try n("SELECT COUNT(*) FROM listing WHERE whatsapp>=0.5"))")
+        print("screenshots (≥ 0.5)       \(try n("SELECT COUNT(*) FROM listing WHERE screenshot>=0.5"))")
         print("Apple 'utility' images    \(try n("SELECT COUNT(*) FROM media WHERE utility=1"))")
         print("documents (likely)        \(try n("SELECT COUNT(*) FROM media WHERE document_likely=1"))")
-        print("with faces                \(try n("SELECT COUNT(*) FROM media WHERE faces>0"))")
-        print("with GPS                  \(try n("SELECT COUNT(*) FROM media WHERE lat IS NOT NULL"))")
-        print("with place name           \(try n("SELECT COUNT(*) FROM media WHERE place IS NOT NULL"))")
-        print("exact duplicates          \(try n("SELECT COUNT(*) FROM media WHERE exact_dup_of IS NOT NULL"))")
-        print("in near-duplicate groups  \(try n("SELECT COUNT(*) FROM media WHERE near_dup_group IS NOT NULL"))")
+        print("with faces                \(try n("SELECT COUNT(*) FROM listing WHERE faces>0"))")
+        print("with GPS                  \(try n("SELECT COUNT(*) FROM listing WHERE lat IS NOT NULL"))")
+        print("with place name           \(try n("SELECT COUNT(*) FROM listing WHERE place IS NOT NULL"))")
+        print("exact duplicates          \(try n("SELECT COUNT(*) FROM listing WHERE exact_dup_of IS NOT NULL"))")
+        print("in near-duplicate groups  \(try n("SELECT COUNT(*) FROM listing WHERE near_dup_group IS NOT NULL"))")
         print("\ntop places:")
-        for r in try db.query("SELECT place, COUNT(*) c FROM media WHERE place IS NOT NULL GROUP BY place ORDER BY c DESC LIMIT 10") {
+        for r in try db.query("SELECT place, COUNT(*) c FROM listing WHERE place IS NOT NULL GROUP BY place ORDER BY c DESC LIMIT 10") {
             let c = r["c"] as? Int64 ?? 0
             let place = r["place"] as? String ?? "(unknown)"
             print("  \(c)  \(place)")
@@ -159,7 +191,7 @@ case "show":
 case "export":
     let overwrite = flag("--overwrite")
     let includePrivate = flag("--include-private")
-    guard let out = args.first else { fail("usage: keepwise export <out.json> [--overwrite] [--include-private]") }
+    guard let out = args.first else { fail("usage: keepwise export <file.json | file.csv> [--overwrite] [--include-private]") }
     let outPath = expand(out)
     if FileManager.default.fileExists(atPath: outPath), !overwrite {
         fail("file already exists: \(outPath) (pass --overwrite to replace it)")
@@ -170,7 +202,8 @@ case "export":
         let excluded = all.count - recs.count
         let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys]; e.dateEncodingStrategy = .iso8601
         let writeOpts: Data.WritingOptions = overwrite ? .atomic : .withoutOverwriting
-        try e.encode(recs).write(to: URL(fileURLWithPath: outPath), options: writeOpts)
+        let asCSV = (outPath as NSString).pathExtension.lowercased() == "csv"
+        try (asCSV ? Data(LibraryActions.csv(recs, includePrivate: includePrivate).utf8) : e.encode(recs)).write(to: URL(fileURLWithPath: outPath), options: writeOpts)
         let note = excluded > 0 ? " (\(excluded) private item\(excluded == 1 ? "" : "s") omitted; pass --include-private to include)" : ""
         print("exported \(recs.count) records to \(outPath)\(note)")
     } catch { fail("\(error)") }
@@ -226,10 +259,16 @@ case "quota":
         let rows30 = (try? db.spendRows(since: monthAgo)) ?? []
         let spent30 = rows30.reduce(0.0) { $0 + (($1["usd"] as? Double) ?? 0) }
         print("Active AI provider: \(config.aiProvider.rawValue)")
-        print("Claude: model \(config.claudeModel), effort \(config.claudeEffort), key \(KeyStore.anthropicKey != nil ? "in Keychain" : "not set")")
+        let claudeKeys = config.readyClaudeKeys().map(\.key)
+        print("Claude: model \(config.claudeModel), effort \(config.claudeEffort), \(claudeKeys.isEmpty ? "no key set" : "keys: " + claudeKeys.map(\.label).joined(separator: ", "))")
         print(String(format: "  budget %@/day  spent today $%.4f  last 30 days $%.4f",
                      config.claudeDailyBudget > 0 ? String(format: "$%.2f", config.claudeDailyBudget) : "unlimited",
                      spentToday, spent30))
+        if claudeKeys.count > 1, let byKey = try? db.claudeSpentToday() {
+            for k in claudeKeys {
+                print(String(format: "  %@: spent today $%.4f%@", k.label, byKey[k.id] ?? 0, k.dailyLimit.map { String(format: " of $%.2f", $0) } ?? ""))
+            }
+        }
         print("\nGemini quota day \(QuotaDay.today) (resets midnight Pacific). Accounts with keys: \(await q.accountIDs.joined(separator: ", "))")
         print("model".padding(toLength: 26, withPad: " ", startingAt: 0) + "account  used/day      tokens")
         for s in await q.snapshot() where s.requestsToday > 0 || config.describeChain.contains(s.model) || s.model == config.decisionModel {
@@ -360,7 +399,7 @@ case "face-eval":
 case "folders":
     // keepwise folders [--todo]: every scanned folder, files, still to decide, reviewed or not.
     do {
-        let reviews = try db.folderReviews()
+        let reviews = try db.folderReviews(), notes = try db.folderNotes()
         let todoOnly = flag("--todo")
         var done = 0, total = 0
         for s in try db.folderStats() {
@@ -370,14 +409,31 @@ case "folders":
             if todoOnly && r != nil { continue }
             let mark = r == nil ? "  " : "✓ "
             let extra = r.map { "reviewed \($0.reviewedAt.prefix(10))" + (s.newSinceReview > 0 ? ", \(s.newSinceReview) new" : "") } ?? "\(s.toDecide) to decide"
-            print("\(mark)\(String(format: "%6d", s.files)) files  \(extra.padding(toLength: 26, withPad: " ", startingAt: 0))  \(s.path)")
+            print("\(mark)\(String(format: "%6d", s.files)) files  \(extra.padding(toLength: 26, withPad: " ", startingAt: 0))  \(s.path)\(notes.purpose(of: s.path).map { "  [\($0.rawValue)]" } ?? "")")
         }
         print("\(done) of \(total) folders reviewed")
     } catch { fail("\(error)") }
 
 case "folder":
     // keepwise folder reviewed|unreviewed <path> [--keep-rest]
+    // keepwise folder describe <path> [--type …] [--about "…"] [--ai on|off]: only what you give changes.
     let keepRest = flag("--keep-rest")
+    if args.first == "describe" {
+        let type = option("--type"), about = option("--about"), ai = option("--ai")
+        let types = FolderPurpose.allCases.map(\.rawValue)
+        guard args.count == 2, type.map({ ($0 == "none") || types.contains($0) }) ?? true, ai.map({ ["on", "off"].contains($0) }) ?? true else {
+            fail("usage: keepwise folder describe <path> [--type \(types.joined(separator: "|"))|none] [--about \"…\"] [--ai on|off]")
+        }
+        let path = expand(args[1])
+        do {
+            let old = try db.folderNotes()[path] ?? FolderNote(path: path)
+            let note = FolderNote(path: path, purpose: type.map(FolderPurpose.init(rawValue:)) ?? old.purpose, about: about ?? old.about, aiOff: ai.map { $0 == "off" } ?? old.aiOff)
+            try db.describeFolder(note, config: AppConfig.load())
+            let now = try db.folderNotes()
+            print("\(path): \(now.purpose(of: path)?.title ?? "no type")\(now.about(path).map { " — \($0)" } ?? "")\(now.aiOff(path) ? " — never sent to AI" : "")")
+        } catch { fail("\(error)") }
+        break
+    }
     guard args.count >= 2, ["reviewed", "unreviewed"].contains(args[0]) else { fail("usage: keepwise folder reviewed|unreviewed <path> [--keep-rest]") }
     let path = expand(args[1])
     do {
@@ -385,7 +441,7 @@ case "folder":
             var kept = 0
             if keepRest {
                 let (c, cArgs) = FolderScope.condition(path)
-                let paths = try db.query("SELECT path FROM media WHERE \(c) AND verdict='review' AND user_verdict IS NULL AND moved_to IS NULL AND missing IS NULL", cArgs)
+                let paths = try db.query("SELECT path FROM listing WHERE \(c) AND \(ScoreSQL.keepRest)", cArgs)
                     .compactMap { $0["path"] as? String }
                 for p in paths { _ = try Learning.setVerdict(db: db, path: p, verdict: .keep) }
                 kept = paths.count
@@ -814,5 +870,5 @@ case "rank", "queue", "safe-to-clear", "expiring", "suggest", "score-check", "sc
     } catch { fail("\(error)") }
 
 default:
-    fail("unknown command \(command)")
+    fail("Unknown command: \(command). Run \"keepwise help\" to see them all.")
 }

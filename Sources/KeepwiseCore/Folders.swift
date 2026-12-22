@@ -15,7 +15,7 @@ public struct FolderStat: Sendable, Equatable {
     public var path: String
     public var files: Int
     public var bytes: Int64
-    /// Still to decide: review or junk or copy, not yet decided by you, still in place.
+    /// Files in this folder that To Review lists.
     public var toDecide: Int
     /// Scanned after this folder was marked reviewed.
     public var newSinceReview: Int
@@ -24,19 +24,22 @@ public struct FolderStat: Sendable, Equatable {
 public enum FolderScope {
     public static func fresh(_ alias: String) -> String {
         let m = alias + "."
+        // Only folders you reviewed can have anything new, so start from those.
         return """
-        \(m)missing IS NULL AND \(m)moved_to IS NULL AND
-        COALESCE(\(m)first_seen, CAST(strftime('%s',\(m)scanned_at) AS REAL)) >
+        \(m)folder IN (SELECT path FROM folder_reviews) AND \(m)missing IS NULL AND \(m)moved_to IS NULL AND
+        \(m)first_seen >
         (SELECT COALESCE(review_time, CAST(strftime('%s',reviewed_at) AS REAL))
          FROM folder_reviews WHERE path=\(m)folder)
         """
     }
 
     /// SQL condition for "this folder and everything under it" using indexable range bounds ('/' < '0' in ASCII).
+    /// One range over the index, then the exact test ("/Photos-old" sorts between "/Photos" and "/Photos/"): a plain
+    /// `= OR >=` makes SQLite look up every matching row in the table itself, which is many times slower.
     public static func condition(_ folder: String, column: String = "folder") -> (String, [Any?]) {
         let f = folder.hasSuffix("/") && folder.count > 1 ? String(folder.dropLast()) : folder
         if f == "/" { return ("(\(column) >= '/' AND \(column) < '0')", []) }
-        return ("(\(column) = ? OR (\(column) >= ? AND \(column) < ?))", [f, f + "/", f + "0"])
+        return ("(\(column) >= ? AND \(column) < ? AND (+\(column) = ? OR +\(column) >= ?))", [f, f + "0", f, f + "/"])
     }
 
     /// Same, with the folder written into the SQL (for a view, which can't take parameters).
@@ -45,7 +48,7 @@ public enum FolderScope {
         if f == "/" { return "(\(column) >= '/' AND \(column) < '0')" }
         func q(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "''") + "'" }
         let lo = q(f + "/"), hi = q(f + "0"), eq = q(f)
-        return "(\(column) = \(eq) OR (\(column) >= \(lo) AND \(column) < \(hi)))"
+        return "(\(column) >= \(eq) AND \(column) < \(hi) AND (+\(column) = \(eq) OR +\(column) >= \(lo)))"
     }
 
     /// The app's view: inside `folder` (nil = everywhere) and not inside any of `hiding`. Nil when nothing narrows it.
@@ -64,6 +67,9 @@ public enum FolderScope {
     }
 }
 
+/// One saved review mark, as it is in the library.
+package struct FolderMark: Sendable { let path: String, reviewedAt: String, files: Int64, time: Double? }
+
 extension Database {
     public func folderReviews() throws -> [String: FolderReview] {
         var out: [String: FolderReview] = [:]
@@ -75,21 +81,20 @@ extension Database {
     }
 
     /// Per-folder counts for the folder tree (always active in-place files across the whole library).
-    public func folderStats(table: String = "main.media") throws -> [FolderStat] {
-        try query("""
-            SELECT m.folder AS path, COUNT(*) AS n, SUM(m.size_bytes) AS b,
-                   SUM(m.verdict IN ('review','junk','duplicate') AND m.user_verdict IS NULL) AS todo,
-                   SUM(CASE WHEN r.path IS NOT NULL
-                            AND COALESCE(m.first_seen, CAST(strftime('%s',m.scanned_at) AS REAL))
-                              > COALESCE(r.review_time, CAST(strftime('%s',r.reviewed_at) AS REAL))
-                       THEN 1 ELSE 0 END) AS fresh
-            FROM \(table) m LEFT JOIN main.folder_reviews r ON r.path = m.folder
-            WHERE m.folder IS NOT NULL AND (m.missing IS NULL OR m.missing = 0) AND m.moved_to IS NULL
-            GROUP BY m.folder ORDER BY m.folder
+    public func folderStats() throws -> [FolderStat] {
+        // New files only where you've reviewed the folder (usually a few folders, so this touches few rows).
+        let fresh = Dictionary(try query("""
+            SELECT media.folder AS path, COUNT(*) AS n FROM \(wholeListing.replacingOccurrences(of: "main.media", with: "main.media AS media")) WHERE \(FolderScope.fresh("media")) GROUP BY media.folder
+            """).compactMap { r in (r["path"] as? String).map { ($0, Int(r["n"] as? Int64 ?? 0)) } }, uniquingKeysWith: { a, _ in a })
+        return try query("""
+            SELECT folder AS path, COUNT(*) AS n, SUM(size_bytes) AS b,
+                   SUM(\(ScoreSQL.homeReview)) AS todo
+            FROM \(wholeListing) WHERE folder IS NOT NULL AND (missing IS NULL OR missing = 0) AND moved_to IS NULL
+            GROUP BY folder ORDER BY folder
             """).compactMap { r in
             guard let p = r["path"] as? String else { return nil }
             return FolderStat(path: p, files: Int(r["n"] as? Int64 ?? 0), bytes: r["b"] as? Int64 ?? 0,
-                              toDecide: Int(r["todo"] as? Int64 ?? 0), newSinceReview: Int(r["fresh"] as? Int64 ?? 0))
+                              toDecide: Int(r["todo"] as? Int64 ?? 0), newSinceReview: fresh[p] ?? 0)
         }
     }
 
@@ -107,6 +112,25 @@ extension Database {
             }
         }
         return rows.count
+    }
+
+    /// The review marks of `folder` and its subfolders, so that Undo can put them back exactly.
+    package func folderMarks(_ folder: String) throws -> [FolderMark] {
+        let (c, a) = FolderScope.condition(folder, column: "path")
+        return try query("SELECT path, reviewed_at, files, review_time FROM folder_reviews WHERE \(c)", a).compactMap { r in
+            guard let p = r["path"] as? String else { return nil }
+            return FolderMark(path: p, reviewedAt: r["reviewed_at"] as? String ?? "", files: r["files"] as? Int64 ?? 0, time: r["review_time"] as? Double)
+        }
+    }
+
+    package func putBack(_ marks: [FolderMark], in folder: String) throws {
+        let (c, a) = FolderScope.condition(folder, column: "path")
+        try transaction {
+            try run("DELETE FROM folder_reviews WHERE \(c)", a)
+            for m in marks {
+                try run("INSERT OR REPLACE INTO folder_reviews(path, reviewed_at, files, review_time) VALUES(?,?,?,?)", [m.path, m.reviewedAt, m.files, m.time])
+            }
+        }
     }
 
     /// Un-marks `folder`, its subfolders, and the folders above it (they're no longer fully reviewed).
@@ -221,7 +245,46 @@ extension Database {
                 try run("DELETE FROM media WHERE rowid=?", [rowid])
             }
         }
+        try noteRemoved(f)
         return (rows.count, kept)
+    }
+
+    // MARK: the folders you added
+
+    /// You added this folder: "Check for New Files" looks here from now on, also in any part of it you once took out.
+    public func noteAdded(_ folder: String) throws {
+        let (c, a) = Self.atOrInside(folder)
+        try run("DELETE FROM added_folders WHERE left_out=1 AND \(c)", a)
+        try run("INSERT INTO added_folders(path) VALUES(?) ON CONFLICT(path) DO UPDATE SET left_out=0", [folder])
+    }
+
+    /// You took this folder out: it is no longer looked at, and if it sits inside an added folder it stays out of that one.
+    private func noteRemoved(_ folder: String) throws {
+        let (c, a) = Self.atOrInside(folder)
+        try run("DELETE FROM added_folders WHERE \(c)", a)
+        if try addedFolders().contains(where: { folder.hasPrefix($0 + "/") }) {
+            try run("INSERT INTO added_folders(path, left_out) VALUES(?,1)", [folder])
+        }
+    }
+
+    /// The folders you added, without any that sit inside another one of them.
+    public func addedFolders() throws -> [String] {
+        var out: [String] = []
+        for row in try query("SELECT path FROM added_folders WHERE left_out=0 ORDER BY path || '/'") {
+            guard let p = row["path"] as? String else { continue }
+            if let last = out.last, p.hasPrefix(last + "/") { continue }
+            out.append(p)
+        }
+        return out
+    }
+
+    /// Folders taken out of the library: looking for new files skips them.
+    func leftOutFolders() throws -> Set<String> {
+        Set(try query("SELECT path FROM added_folders WHERE left_out=1").compactMap { $0["path"] as? String })
+    }
+
+    private static func atOrInside(_ folder: String) -> (String, [Any?]) {
+        ("(path = ? OR substr(path, 1, length(?)) = ?)", [folder, folder + "/", folder + "/"])
     }
 
     /// Your choices for a file taken out with Remove from Library, if this content came back under the same name.

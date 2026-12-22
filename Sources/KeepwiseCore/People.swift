@@ -295,6 +295,19 @@ public enum PeopleEngine {
                         personId: r["person_id"] as? Int64, status: r["status"] as? String, sim: r["distance"] as? Double,
                         rejected: Set(rej), oldPerson: r["person"] as? String)
         }
+        // Faces in a client's photos or in stock pictures aren't your people: they stay out, unless you confirmed one.
+        let notes = try db.folderNotes()
+        if !notes.isEmpty {
+            let elsewhere = Set(recsBySha.filter { $0.value.allSatisfy { !notes.isPersonal($0.folder) } }.keys)
+            let out = faces.filter { elsewhere.contains($0.sha) && $0.status != "confirmed" }
+            try db.transaction {
+                for f in out where f.personId != nil || f.status != nil || f.oldPerson != nil {
+                    try db.run("UPDATE faces SET person_id=NULL, person=NULL, status=NULL, distance=NULL WHERE id=?", [f.id])
+                }
+            }
+            let ids = Set(out.map(\.id))
+            faces.removeAll { ids.contains($0.id) }
+        }
         s.faces = faces.count
         let before = Dictionary(uniqueKeysWithValues: faces.map { ($0.id, ($0.personId, $0.status, $0.sim)) })
 

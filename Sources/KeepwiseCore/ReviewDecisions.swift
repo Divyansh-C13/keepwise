@@ -7,7 +7,7 @@ extension MediaRecord {
             return "AI-assisted suggestion"
         }
         if autoVerdict != nil { return "Suggested on this Mac" }
-        return effectiveVerdict == nil ? "No suggestion yet" : "Keepwise suggestion"
+        return effectiveVerdict == nil ? "No suggestion" : "Keepwise suggestion"
     }
 
     package var availableForReview: Bool { missing != true && movedTo == nil }
@@ -49,6 +49,7 @@ package struct ReviewTrail {
     private var changes: [Change] = []
     package private(set) var choices: [String: Verdict] = [:]
     package var last: Change? { changes.last }
+    package var count: Int { changes.count }
 
     package mutating func record(index: Int, path: String, digest: String, previous: Verdict?, choice: Verdict) {
         changes.append(Change(index: index, path: path, digest: digest, choice: choice, previous: previous, earlierInSession: choices[path]))
@@ -77,7 +78,6 @@ extension Database {
             before = r
             try logChoice(r, choice)
             r.userVerdict = choice
-            if choice != nil { r.scores?.priority = nil }
             try upsert(r, featurePrint: nil)
         }
         guard let before else { return false }

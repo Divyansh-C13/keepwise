@@ -302,13 +302,13 @@ public enum Learning {
         public var description: String {
             let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
             if verdict == .junk {
-                return "You marked \(agreeing) of \(labelled) \(Learning.label(key)) for cleanup — mark the other \(count) for cleanup (\(size))?"
+                return "You marked \(agreeing) of \(labelled) \(Learning.label(key)) for cleanup. Mark the other \(count) too (\(size))?"
             }
-            return "You kept \(agreeing) of \(labelled) \(Learning.label(key)) — keep the other \(count) (\(size))?"
+            return "You kept \(agreeing) of \(labelled) \(Learning.label(key)). Keep the other \(count) too (\(size))?"
         }
     }
 
-    /// Rule suggestions, e.g. "You marked 14 of 14 files in …/Sent for cleanup — mark the other 212 for cleanup (1.2 GB)?"
+    /// Rule suggestions, e.g. "You marked 14 of 14 files in …/Sent for cleanup. Mark the other 212 too (1.2 GB)?"
     public static func suggestions(db: Database) -> [String] { suggestionDetails(db: db).map(\.description) }
 
     public static func suggestionDetails(db: Database, minLabels: Int = 5, agreement: Double = 0.9) -> [Suggestion] {
@@ -332,7 +332,11 @@ public enum Learning {
             guard n > 0 else { continue }
             out.append(Suggestion(key: key, verdict: v, labelled: c.chosenTotal, agreeing: agree, count: n, bytes: row["b"] as? Int64 ?? 0))
         }
-        return out.sorted { ($0.bytes, $0.count) > ($1.bytes, $1.count) }
+        // Two rules can point at the very same files (all WhatsApp files, all in one folder): say it once, by folder.
+        var said: Set<String> = []
+        func byFolder(_ s: Suggestion) -> Int { s.key.hasPrefix("folder:") ? 1 : 0 }
+        return out.sorted { ($0.bytes, $0.count, byFolder($0), $0.key) > ($1.bytes, $1.count, byFolder($1), $1.key) }
+            .filter { said.insert("\($0.verdict.rawValue) \($0.count) \($0.bytes)").inserted }
     }
 
     /// Paths a suggestion would apply to (to show or to act on).

@@ -92,6 +92,11 @@ public struct DescriptionResult: Codable, Sendable {
 }
 
 extension MediaRecord {
+    /// The same rule as `ScoreSQL.keepRest`, checked again when each file is saved.
+    package var isUndecided: Bool {
+        userVerdict == nil && (effectiveVerdict == nil || effectiveVerdict == .review) && movedTo == nil && missing != true
+    }
+
     /// Manual choice beats AI; exact duplicates are always "duplicate"; nil until analysed.
     public var effectiveVerdict: Verdict? {
         if let u = userVerdict { return u }
@@ -115,6 +120,8 @@ extension MediaRecord {
         parts += userTags ?? []
         parts += origin?.finderTags ?? []
         if let note = userNote, !note.isEmpty { parts.append(note) }
+        if let p = folderPurpose { parts.append(p.title) }
+        if let about = folderAbout { parts.append(about) }
         if let doc = docClass { parts.append(doc.replacingOccurrences(of: "_", with: " ")) }
         if let d = takeout?.description { parts.append(d) }
         if let d = ai?.description {

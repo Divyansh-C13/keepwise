@@ -1,7 +1,86 @@
 import Foundation
 import KeepwiseCore
 
+/// The list index: what the app's counts and grid are answered from, so they never read the (much larger) records.
+private func listIndexChecks() throws {
+    try withScratchFolder { root in
+        let url = root.appendingPathComponent("list.sqlite")
+        let db = try Database(url: url)
+        let paths = ["/top.jpg", "/Photos/a.jpg", "/Photos/2024/b.jpg", "/Photos-old/c.jpg", "/Photos!/d.jpg", "/Photos0/e.jpg"]
+        for (i, p) in paths.enumerated() {
+            var r = MediaRecord(file: URL(fileURLWithPath: p), kind: .photo, digest: "s\(i)", size: Int64(100 + i))
+            r.userVerdict = i % 2 == 0 ? .keep : nil
+            try db.upsert(r, featurePrint: nil)
+        }
+        // Same files and paths as the table, including a file at the top of a drive.
+        let listed = try db.query("SELECT path FROM listing ORDER BY path").compactMap { $0["path"] as? String }
+        check(listed == paths.sorted())
+        // Every list column is really in the index: the plan never touches the table.
+        let plan = try db.plan("SELECT \(Database.listColumns.joined(separator: ", ")) FROM listing WHERE verdict='keep' ORDER BY priority DESC")
+        check(plan.contains { $0.contains("USING COVERING INDEX media_list") })
+        check(try db.plan("SELECT folder, COUNT(*) FROM listing GROUP BY folder").allSatisfy { !$0.contains("TEMP B-TREE") })
+
+        // Opened read-only (the MCP server): same listing.
+        check(try Database(readOnly: url).query("SELECT COUNT(*) n FROM listing").first?["n"] as? Int64 == 6)
+
+        // Narrowed to a folder: one range search, no neighbours ("/Photos-old", "/Photos!" sort in between), and undone again.
+        try db.setListing(FolderScope.literalCondition("/Photos"))
+        check(try db.query("SELECT path FROM listing ORDER BY path").compactMap { $0["path"] as? String } == ["/Photos/2024/b.jpg", "/Photos/a.jpg"])
+        let scoped = try db.plan("SELECT COUNT(*) FROM listing")
+        check(scoped.count == 1 && scoped[0].contains("SEARCH") && scoped[0].contains("COVERING INDEX media_list"))
+        check(try db.folderStats().count == 6)   // the folder tree always shows everything
+        try db.setListing()
+        check(try db.query("SELECT COUNT(*) n FROM listing").first?["n"] as? Int64 == 6)
+
+        // A library from before the index existed: same answers without it, built once, old indexes gone, first_seen filled in.
+        let before = try db.folderStats()
+        try db.exec("""
+            DROP VIEW temp.listing; DROP INDEX media_list; CREATE INDEX app_facets ON media(verdict, size_bytes);
+            CREATE INDEX media_folder ON media(folder); UPDATE media SET first_seen=NULL
+            """)
+        try db.setListing()
+        check(try !db.hasListIndex() && db.folderStats() == before)
+        try db.buildListIndex()
+        try db.buildListIndex()   // again: no harm
+        check(try db.hasListIndex() && db.folderStats() == before)
+        check(try db.query("SELECT 1 FROM sqlite_master WHERE name IN ('app_facets','media_folder','media_scores')").isEmpty)
+        check(try db.query("SELECT 1 FROM media WHERE first_seen IS NULL OR first_seen <> CAST(strftime('%s',scanned_at) AS REAL)").isEmpty)
+        // Columns changed in a later version: rebuilt on the next open.
+        try db.exec("DROP VIEW temp.listing; DROP INDEX media_list; CREATE INDEX media_list ON media(folder, verdict)")
+        check(try !db.hasListIndex())
+        check(try Database(url: url).hasListIndex())
+        try db.setListing()
+
+        // Files that arrive after a folder was reviewed are new; the ones already there aren't.
+        try db.markFolderReviewed("/Photos")
+        check(try db.folderStats().allSatisfy { $0.newSinceReview == 0 })
+        try db.run("UPDATE folder_reviews SET review_time=review_time-100 WHERE path='/Photos/2024'")
+        check(try db.folderStats().first { $0.path == "/Photos/2024" }?.newSinceReview == 1)
+        check(try db.query("SELECT path FROM listing AS media WHERE " + FolderScope.fresh("media")).compactMap { $0["path"] as? String } == ["/Photos/2024/b.jpg"])
+    }
+}
+
+/// A query stops when its task is cancelled (clicking on to another list), and the connection still works after.
+func cancelledQueryChecks() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("kw-cancel-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let url = dir.appendingPathComponent("c.sqlite")
+    let long = "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c WHERE n < 2000000000) SELECT COUNT(*) n FROM c"
+    let task = Task.detached { () -> Bool in
+        let db = try Database(url: url)
+        do { _ = try db.stoppingWhenCancelled { try db.query(long) }; return false } catch is CancellationError {}
+        return try db.query("SELECT 1 AS one").first?["one"] as? Int64 == 1
+    }
+    try await Task.sleep(for: .milliseconds(150))
+    let asked = Date()
+    task.cancel()
+    check(try await task.value)
+    check(Date().timeIntervalSince(asked) < 2)
+}
+
 func perfChecks() throws {
+    try listIndexChecks()
     // 1. FolderScope range query avoids prefix collisions (/Photos vs /PhotosBackup) and handles "/"
     try withScratchFolder { root in
         let db = try Database(url: root.appendingPathComponent("scope.sqlite"))

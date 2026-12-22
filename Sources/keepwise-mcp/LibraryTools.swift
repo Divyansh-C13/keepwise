@@ -29,7 +29,7 @@ func compact(_ r: MediaRecord) -> [String: Any] {
     if r.sensitive == true { o["sensitive"] = true }
     if let d = r.docClass { o["doc_class"] = d }
     if let u = r.unit { o["unit"] = u; if let n = r.unitFiles { o["unit_files"] = n } }
-    if let p = r.scores?.priority { o["priority"] = (p * 100).rounded() / 100 }
+    if r.userVerdict == nil, let p = r.scores?.priority { o["priority"] = (p * 100).rounded() / 100 }
     o["size"] = r.sizeBytes
     let issues = r.issues.map(\.kind.rawValue)
     if !issues.isEmpty { o["issues"] = issues }
@@ -85,26 +85,28 @@ func call(_ name: String, _ a: Object, progress: RequestProgress) async throws -
     case "library_stats":
         func n(_ sql: String) throws -> Int { Int(try db.query(sql).first?.values.first as? Int64 ?? 0) }
         func group(_ sql: String) throws -> [[String: Any]] { try db.query(sql) }
+        let cameras = try db.cameraCounts(limit: 15)
         return json([
-            "total": try n("SELECT COUNT(*) FROM media"),
-            "photos": try n("SELECT COUNT(*) FROM media WHERE kind='photo'"),
-            "videos": try n("SELECT COUNT(*) FROM media WHERE kind='video'"),
-            "kinds": try group("SELECT kind, COUNT(*) n FROM media GROUP BY kind ORDER BY n DESC"),
-            "analysed": try n("SELECT COUNT(*) FROM media WHERE analyzed_at IS NOT NULL"),
-            "not_analysed": try n("SELECT COUNT(*) FROM media WHERE analyzed_at IS NULL AND exact_dup_of IS NULL AND (sensitive IS NULL OR sensitive=0) AND (missing IS NULL OR missing=0) AND moved_to IS NULL"),
-            "missing": try n("SELECT COUNT(*) FROM media WHERE missing=1"),
-            "moved_by_keepwise": try n("SELECT COUNT(*) FROM media WHERE moved_to IS NOT NULL"),
-            "sensitive": try n("SELECT COUNT(*) FROM media WHERE sensitive=1"),
-            "verdicts": try group("SELECT COALESCE(verdict, CASE WHEN exact_dup_of IS NOT NULL THEN 'duplicate' ELSE 'none' END) v, COUNT(*) n FROM media GROUP BY v"),
-            "whatsapp": try n("SELECT COUNT(*) FROM media WHERE whatsapp>=0.5"),
-            "screenshots": try n("SELECT COUNT(*) FROM media WHERE screenshot>=0.5 OR ai_category='screenshot_screen'"),
-            "with_gps": try n("SELECT COUNT(*) FROM media WHERE lat IS NOT NULL"),
-            "exact_duplicates": try n("SELECT COUNT(*) FROM media WHERE exact_dup_of IS NOT NULL"),
-            "near_duplicate_files": try n("SELECT COUNT(*) FROM media WHERE near_dup_group IS NOT NULL"),
-            "categories": try group("SELECT ai_category c, COUNT(*) n FROM media WHERE ai_category IS NOT NULL GROUP BY c ORDER BY n DESC"),
-            "top_places": try group("SELECT place, COUNT(*) n FROM media WHERE place IS NOT NULL GROUP BY place ORDER BY n DESC LIMIT 15"),
-            "cameras": try group("SELECT json_extract(record,'$.camera.model') model, COUNT(*) n FROM media GROUP BY model ORDER BY n DESC LIMIT 15"),
-            "folders": try group("SELECT folder, COUNT(*) n FROM media GROUP BY folder ORDER BY n DESC LIMIT 30"),
+            "total": try n("SELECT COUNT(*) FROM listing"),
+            "photos": try n("SELECT COUNT(*) FROM listing WHERE kind='photo'"),
+            "videos": try n("SELECT COUNT(*) FROM listing WHERE kind='video'"),
+            "kinds": try group("SELECT kind, COUNT(*) n FROM listing GROUP BY kind ORDER BY n DESC"),
+            "analysed": try n("SELECT COUNT(*) FROM listing WHERE analyzed_at IS NOT NULL"),
+            "not_analysed": try n("SELECT COUNT(*) FROM listing WHERE analyzed_at IS NULL AND exact_dup_of IS NULL AND (sensitive IS NULL OR sensitive=0) AND (missing IS NULL OR missing=0) AND moved_to IS NULL"),
+            "missing": try n("SELECT COUNT(*) FROM listing WHERE missing=1"),
+            "moved_by_keepwise": try n("SELECT COUNT(*) FROM listing WHERE moved_to IS NOT NULL"),
+            "sensitive": try n("SELECT COUNT(*) FROM listing WHERE sensitive=1"),
+            "verdicts": try group("SELECT COALESCE(verdict, CASE WHEN exact_dup_of IS NOT NULL THEN 'duplicate' ELSE 'none' END) v, COUNT(*) n FROM listing GROUP BY v"),
+            "whatsapp": try n("SELECT COUNT(*) FROM listing WHERE whatsapp>=0.5"),
+            "screenshots": try n("SELECT COUNT(*) FROM listing WHERE screenshot>=0.5 OR ai_category='screenshot_screen'"),
+            "with_gps": try n("SELECT COUNT(*) FROM listing WHERE lat IS NOT NULL"),
+            "exact_duplicates": try n("SELECT COUNT(*) FROM listing WHERE exact_dup_of IS NOT NULL"),
+            "near_duplicate_files": try n("SELECT COUNT(*) FROM listing WHERE near_dup_group IS NOT NULL"),
+            "categories": try group("SELECT ai_category c, COUNT(*) n FROM listing WHERE ai_category IS NOT NULL GROUP BY c ORDER BY n DESC"),
+            "top_places": try group("SELECT place, COUNT(*) n FROM listing WHERE place IS NOT NULL GROUP BY place ORDER BY n DESC LIMIT 15"),
+            "cameras": cameras.list.map { ["model": $0.0, "n": $0.1] as [String: Any] },
+            "cameras_estimated": cameras.sampled,
+            "folders": try group("SELECT folder, COUNT(*) n FROM listing GROUP BY folder ORDER BY n DESC LIMIT 30"),
             "database": db.url.path,
         ])
 
@@ -279,8 +281,8 @@ func call(_ name: String, _ a: Object, progress: RequestProgress) async throws -
         var out: [[String: Any]] = []
         for k in IssueKind.allCases {
             try Task.checkCancellation()
-            let rows = try db.query("SELECT path FROM media WHERE (','||issues||',') LIKE ? LIMIT 3", ["%,\(k.rawValue),%"])
-            let n = Int(try db.query("SELECT COUNT(*) n FROM media WHERE (','||issues||',') LIKE ?", ["%,\(k.rawValue),%"]).first?["n"] as? Int64 ?? 0)
+            let rows = try db.query("SELECT path FROM listing WHERE (','||issues||',') LIKE ? LIMIT 3", ["%,\(k.rawValue),%"])
+            let n = Int(try db.query("SELECT COUNT(*) n FROM listing WHERE (','||issues||',') LIKE ?", ["%,\(k.rawValue),%"]).first?["n"] as? Int64 ?? 0)
             if n > 0 { out.append(["issue": k.rawValue, "title": k.title, "count": n, "sample": rows.compactMap { $0["path"] as? String }]) }
         }
         return page.result(out.count, ["issues": Array(out.dropFirst(page.offset).prefix(page.limit))])
@@ -317,6 +319,7 @@ func call(_ name: String, _ a: Object, progress: RequestProgress) async throws -
 
     case "folders":
         let reviews = try db.folderReviews()
+        let notes = (try? db.folderNotes()) ?? FolderNotes()     // a library opened read-only may be from before them
         let under = (a["under"] as? String).map(expand)
         var rows: [[String: Any]] = []
         for s in try db.folderStats() {
@@ -325,11 +328,24 @@ func call(_ name: String, _ a: Object, progress: RequestProgress) async throws -
             if a["only_unreviewed"] as? Bool == true, r != nil { continue }
             var row: [String: Any] = ["folder": s.path, "files": s.files, "bytes": s.bytes, "to_decide": s.toDecide, "reviewed": r != nil]
             if let r { row["reviewed_at"] = r.reviewedAt; row["new_since_review"] = s.newSinceReview }
+            if let p = notes.purpose(of: s.path) { row["type"] = p.rawValue }
+            if let about = notes.about(s.path) { row["about"] = about }
+            if notes.aiOff(s.path) { row["ai_off"] = true }
             rows.append(row)
         }
         let done = rows.filter { $0["reviewed"] as? Bool == true }.count
         let page = Page(a, defaultLimit: 100)
         return page.result(rows.count, ["folders": Array(rows.dropFirst(page.offset).prefix(page.limit)), "reviewed": done, "total": rows.count])
+
+    case "describe_folder":
+        guard let rawF = a["folder"] as? String else { return toolError("folder is required") }
+        let f = expand(rawF)
+        let old = try db.folderNotes()[f] ?? FolderNote(path: f)
+        let note = FolderNote(path: f, purpose: a.keys.contains("type") ? (a["type"] as? String).flatMap(FolderPurpose.init(rawValue:)) : old.purpose,
+                              about: a["about"] as? String ?? old.about, aiOff: a["ai_off"] as? Bool ?? old.aiOff)
+        try db.describeFolder(note, config: AppConfig.load())
+        let now = try db.folderNotes()
+        return json(["folder": f, "type": now.purpose(of: f)?.rawValue ?? NSNull(), "about": now.about(f) ?? "", "ai_off": now.aiOff(f)])
 
     case "mark_folder_reviewed":
         guard let rawF = a["folder"] as? String else { return toolError("folder is required") }
@@ -338,7 +354,7 @@ func call(_ name: String, _ a: Object, progress: RequestProgress) async throws -
         var kept = 0
         if a["keep_rest"] as? Bool == true {
             let (c, args) = FolderScope.condition(f)
-            let paths = try db.query("SELECT path FROM media WHERE \(c) AND verdict='review' AND user_verdict IS NULL AND moved_to IS NULL AND missing IS NULL", args)
+            let paths = try db.query("SELECT path FROM listing WHERE \(c) AND \(ScoreSQL.keepRest)", args)
                 .compactMap { $0["path"] as? String }
             kept = try choose(.keep, paths: paths, db: db, progress: progress, undecidedOnly: true)
             if kept > 0 { try Rules.reapply(db: db, config: AppConfig.load(), paths: paths) }
@@ -354,7 +370,8 @@ func call(_ name: String, _ a: Object, progress: RequestProgress) async throws -
         let monthAgo = QuotaDay.day(Date().addingTimeInterval(-30 * 86_400))
         return json(["day": QuotaDay.today, "resets_at": isoString(QuotaDay.nextReset),
                      "provider": cfg.aiProvider.rawValue,
-                     "claude": ["model": cfg.claudeModel, "effort": cfg.claudeEffort, "key_in_keychain": KeyStore.anthropicKey != nil,
+                     "claude": ["model": cfg.claudeModel, "effort": cfg.claudeEffort, "key_in_keychain": !cfg.readyClaudeKeys().isEmpty,
+                                "keys": claudeKeyStatus(cfg, db: db),
                                 "daily_budget_usd": cfg.claudeDailyBudget,
                                 "spent_today_usd": (try? db.spendUSD(day: QuotaDay.today, provider: "claude")) ?? 0,
                                 "last_30_days": (try? db.spendRows(since: monthAgo)) ?? []],
@@ -379,22 +396,19 @@ func call(_ name: String, _ a: Object, progress: RequestProgress) async throws -
         if settingsChanged { try cfg.save() }
         var test: [String: Any]?
         if a["test"] as? Bool == true {
-            if let key = KeyStore.anthropicKey {
+            if let key = cfg.readyClaudeKeys().first?.key {
                 do {
-                    let r = try await ClaudeClient().selfTest(model: cfg.claudeModel, key: key, effort: cfg.claudeEffort)
-                    let usd = ClaudeModels.cost(model: cfg.claudeModel, input: r.usage.input, output: r.usage.output,
-                                                cacheRead: r.usage.cacheRead, cacheWrite: r.usage.cacheWrite)
-                    try? db.addSpend(day: QuotaDay.today, provider: "claude", model: cfg.claudeModel, input: r.usage.input,
-                                     output: r.usage.output, cacheRead: r.usage.cacheRead, cacheWrite: r.usage.cacheWrite, usd: usd)
-                    test = ["ok": true, "served_by": r.model, "answers": r.answers,
+                    let (r, usd) = try await ClaudeClient().test(key: key, config: cfg, db: db)
+                    test = ["ok": true, "key": key.label, "served_by": r.model, "answers": r.answers,
                             "description": r.description.flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? NSNull(),
                             "tokens": ["input": r.usage.input, "output": r.usage.output, "cache_read": r.usage.cacheRead,
                                        "cache_write": r.usage.cacheWrite], "cost_usd": usd]
-                } catch { test = ["ok": false, "error": "\(error)"] }
+                } catch { test = ["ok": false, "key": key.label, "error": "\(error)"] }
             } else { test = ["ok": false, "error": "\(ClaudeSetupError.noKey)"] }
         }
         return json(["settings_saved": settingsChanged, "local_only": cfg.localOnly, "test": test ?? NSNull(), "provider": cfg.aiProvider.rawValue, "claude_model": cfg.claudeModel, "effort": cfg.claudeEffort,
-                     "daily_budget_usd": cfg.claudeDailyBudget, "claude_key_in_keychain": KeyStore.anthropicKey != nil,
+                     "daily_budget_usd": cfg.claudeDailyBudget, "claude_key_in_keychain": !cfg.readyClaudeKeys().isEmpty,
+                     "claude_keys": claudeKeyStatus(cfg, db: db),
                      "models": ClaudeModels.catalog.map { ["id": $0.id, "name": $0.name, "input_per_mtok": $0.input,
                                                            "output_per_mtok": $0.output, "about": $0.blurb] }])
 
@@ -502,11 +516,10 @@ private func choose(_ choice: Verdict?, paths: [String], db: Database, progress:
         for (index, path) in paths.enumerated() {
             try Task.checkCancellation()
             guard seen.insert(path).inserted, var r = try db.record(path: path) else { continue }
-            if undecidedOnly && (r.userVerdict != nil || r.effectiveVerdict != .review || !r.availableForReview) { continue }
+            if undecidedOnly && !(r.isUndecided && r.availableForReview) { continue }
             try db.logChoice(r, choice)
             changes.append((r, choice))
             r.userVerdict = choice
-            if choice != nil { r.scores?.priority = nil }
             try db.upsert(r, featurePrint: nil)
             progress.report(index + 1, paths.count, "Saving choices")
         }
@@ -514,4 +527,12 @@ private func choose(_ choice: Verdict?, paths: [String], db: Database, progress:
     }
     Learning.recordBatch(db: db, changes: changes)
     return changes.count
+}
+
+/// Your Claude keys by name, with today's spend. Never the keys themselves.
+private func claudeKeyStatus(_ cfg: AppConfig, db: Database) -> [[String: Any]] {
+    let spent = (try? db.claudeSpentToday()) ?? [:], ready = Set(cfg.readyClaudeKeys().map(\.key.id))
+    return cfg.claudeKeys.map { k in
+        ["name": k.label, "on": k.enabled, "ready": ready.contains(k.id), "spent_today_usd": spent[k.id] ?? 0, "daily_limit_usd": k.dailyLimit ?? NSNull()]
+    }
 }

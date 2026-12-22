@@ -30,10 +30,18 @@ struct PeopleView: View {
                     VStack(spacing: 12) {
                         Image(systemName: "person.2.crop.square.stack")
                             .font(.system(size: Theme.sz(44), weight: .light)).foregroundStyle(Theme.indigo)
-                        Text("No people found yet").font(Theme.caption(20, weight: .bold))
-                        Text("Scan a folder of photos, or name a face in the Details panel, and Keepwise will group everyone privately on this Mac.")
+                        let ready = FaceEmbedder.anyInstalled, withFaces = store.counts[.people] ?? 0
+                        Text(ready ? "No people yet" : "Keepwise can't tell people apart yet").font(Theme.caption(20, weight: .bold))
+                        Text(ready ? "Add a folder with photos of people, and Keepwise groups each person's photos here, privately on this Mac."
+                             : "Finding faces works, but recognising the same person again needs a face model, and this copy of Keepwise came without one.")
                             .font(.system(size: Theme.sz(13))).foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center).frame(maxWidth: 420)
+                            .multilineTextAlignment(.center).frame(maxWidth: Theme.sz(420))
+                        if !ready {
+                            HStack(spacing: 12) {
+                                if withFaces > 0 { Button("Show \(withFaces.formatted()) \(withFaces == 1 ? "File" : "Files") with People") { store.filter = .people }.scaledButton() }
+                                Link("How to Add a Face Model ↗", destination: URL(string: "https://github.com/Divyansh-C13/keepwise#face-recognition-models-optional")!)
+                            }
+                        }
                     }
                     .frame(maxWidth: .infinity).padding(.vertical, 60)
                 } else {
@@ -95,8 +103,8 @@ struct PeopleView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("People").font(.system(size: Theme.sz(26), weight: .semibold, design: .serif))
-            Text("Groups reflect how often people appear together in photos. Choose a person to change their name or protect their photos, even if they appear rarely.")
-                .font(.system(size: Theme.sz(13))).foregroundStyle(.secondary).frame(maxWidth: 640, alignment: .leading)
+            if FaceEmbedder.anyInstalled { Text("Groups reflect how often people appear together in photos. Choose a person to change their name or protect their photos, even if they appear rarely.")
+                .font(.system(size: Theme.sz(13))).foregroundStyle(.secondary).frame(maxWidth: 640, alignment: .leading) }
         }
     }
 
@@ -130,7 +138,7 @@ struct PeopleView: View {
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 if core.isEmpty {
-                    Text("Pick the people at the heart of your library — you, parents, siblings, partner, children. Everyone else is scored by how often they appear with them.")
+                    Text("Pick the people at the heart of your library: you, parents, siblings, partner, children. Everyone else is scored by how often they appear with them.")
                         .font(.system(size: Theme.sz(12.5))).foregroundStyle(.secondary).frame(maxWidth: 360, alignment: .leading)
                 }
                 if store.rechecking {
@@ -334,7 +342,7 @@ struct PersonDetail: View {
             } label: {
                 Label("Show \(p.photoCount) photos", systemImage: "photo.on.rectangle").frame(maxWidth: .infinity)
             }
-            .controlSize(.large).buttonStyle(.borderedProminent).tint(Theme.indigo)
+            .controlSize(.large).mainButton()
         }
         .padding(16)
         .background(Theme.panel, in: RoundedRectangle(cornerRadius: 14))
@@ -534,7 +542,7 @@ struct PersonNameEditor: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text("Other names").font(.system(size: Theme.sz(12), weight: .medium)).foregroundStyle(.secondary)
                                 if p.aliases.isEmpty {
-                                    Text("None yet — add nicknames or other spellings, like Mom.").font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
+                                    Text("None yet. Add nicknames or other spellings, like Mom.").font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
                                 }
                                 ForEach(p.aliases, id: \.self) { a in
                                     HStack {

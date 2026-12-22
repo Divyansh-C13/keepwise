@@ -63,7 +63,7 @@ final class BackgroundWork {
             }
             let started = Date().addingTimeInterval(-elapsed(parts[1]))
             return WorkStatus(id: "ps-\(pid)", pid: pid, kind: cmd, title: title, folder: rest.first, done: 0, total: 0,
-                              failed: 0, tokens: 0, current: "Started by an older version, so no file-by-file progress — it is still working",
+                              failed: 0, tokens: 0, current: "Started by an older version, so it can’t show each file. It is still working.",
                               startedAt: started, updatedAt: Date(), finishedAt: nil, summary: nil, log: [])
         }
     }
@@ -145,9 +145,6 @@ struct BackgroundWorkSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Working in the background").font(Theme.caption(20, weight: .bold))
-            if work.running.isEmpty {
-                Text("Nothing is scanning or checking with AI right now.").foregroundStyle(.secondary)
-            }
             ForEach(work.running) { WorkCard(w: $0) }
             if !work.finished.isEmpty {
                 Text("Finished recently").font(.system(size: Theme.sz(15), weight: .semibold)).padding(.top, 6)

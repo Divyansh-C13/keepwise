@@ -10,7 +10,7 @@ struct MediaItem: Identifiable, Hashable, Sendable {
     let filename: String
     let kind: MediaKind
     var verdict: Verdict?
-    let title: String?
+    var title: String?
     let date: Date?
     let place: String?
     let keep: Double?
@@ -19,6 +19,8 @@ struct MediaItem: Identifiable, Hashable, Sendable {
     let screenshot: Double
     let nearGroup: Int?
     let sha: String
+    /// Same bytes as another file that is the original.
+    var exactCopy = false
     var isProtected = false
     var issues: [IssueKind] = []
     var bestOfGroup: Bool?
@@ -44,7 +46,7 @@ enum LibraryFilter: Codable, Hashable, Sendable {
     case category(String), place(String), person(String), personCluster(Int64, String), folder(String)
     case issue(IssueKind), protected, tag(String), toConfirm, kind(MediaKind)
     // Smart views
-    case safeToClear, needsEyes, bigStale, expiring, paperwork, units, sensitive, missing
+    case safeToClear, needsEyes, postponed, bigStale, expiring, paperwork, units, sensitive, missing
     case docClass(String), unitKind(String)
 
     var title: String {
@@ -53,9 +55,10 @@ enum LibraryFilter: Codable, Hashable, Sendable {
         case .peopleMap: "People"
         case .newFiles: "New since review"
         case .all: "All Files"
-        case .unanalysed: "No suggestion yet"
+        case .unanalysed: "No suggestion"
         case .verdict(.duplicate): "Exact Copies"
-        case .verdict(let v): v.displayName
+        case .verdict(.document): "Marked as Document"
+        case .verdict(let v): v.suggestionName
         case .whatsapp: "WhatsApp"
         case .screenshots: "Screenshots"
         case .videos: "Videos"
@@ -73,7 +76,8 @@ enum LibraryFilter: Codable, Hashable, Sendable {
         case .toConfirm: "Who's this?"
         case .kind(let k): k.title
         case .safeToClear: "Suggested Cleanup"
-        case .needsEyes: "Needs Review"
+        case .needsEyes: "To Review"
+        case .postponed: "Decide Later"
         case .bigStale: "Big & unused"
         case .expiring: "Out of date"
         case .paperwork: "Documents"
@@ -86,13 +90,27 @@ enum LibraryFilter: Codable, Hashable, Sendable {
     }
 
     /// One-line explanation shown under the title of smart views.
+    /// Lists of files to clear out: the header offers to move them.
+    var offersCleanup: Bool {
+        switch self {
+        case .verdict(.junk), .verdict(.duplicate), .safeToClear, .issue, .expiring: true
+        default: false
+        }
+    }
+
     var subtitle: String? {
         switch self {
         case .safeToClear: "Low-scoring cleanup suggestions. Check these files before moving them."
-        case .needsEyes: "Start with the suggestions that need your attention."
+        case .needsEyes: "Files that need a decision, the ones that need you most first."
+        case .postponed: "You put these off. They wait here until you're ready."
+        case .verdict(.duplicate): "Each one is identical to a file you keep somewhere else. Select it to see where the original is."
+        case .verdict(.junk): "Suggested for cleanup, or marked by you. They stay where they are until you move them."
+        case .nearDuplicates: "Several photos of the same moment. The star marks the best one."
+        case .newFiles: "Added to a folder after you marked it reviewed."
+        case .unanalysed: "Nothing stood out about these on this Mac. Cloud AI can take a closer look, if you want it to."
         case .bigStale: "The largest files you haven't touched in a long time."
         case .expiring: "Tickets, offers and documents whose recorded expiry date has passed."
-        case .paperwork: "Recognised documents, grouped by type."
+        case .paperwork: "Tickets, bills, IDs, agreements and other papers Keepwise recognised."
         case .units: "Code projects, build outputs, apps and libraries, each judged as one item."
         case .sensitive: "Keys, password exports, contacts and chats. Never sent to AI, never marked for cleanup automatically."
         case .missing: "No longer at their path: moved or deleted outside Keepwise."
@@ -105,7 +123,7 @@ enum LibraryFilter: Codable, Hashable, Sendable {
     static let inPlace = "+moved_to IS NULL AND +missing IS NULL"
     static let expiredSQL = "expires IS NOT NULL AND expires < strftime('%Y-%m-%dT%H:%M:%SZ','now') AND \(inPlace)"
     /// Big: over 100 MB, or the top 1% of files by size (at least 10 MB).
-    static let bigMin = "MIN(104857600, MAX(10485760, COALESCE((SELECT size_bytes FROM media ORDER BY size_bytes DESC LIMIT 1 OFFSET (SELECT COUNT(*)/100 FROM media)), 104857600)))"
+    static let bigMin = "MIN(104857600, MAX(10485760, COALESCE((SELECT size_bytes FROM listing ORDER BY size_bytes DESC LIMIT 1 OFFSET (SELECT COUNT(*)/100 FROM listing)), 104857600)))"
 
     var sql: (String, [Any?]) {
         switch self {
@@ -127,13 +145,14 @@ enum LibraryFilter: Codable, Hashable, Sendable {
                               ["%,\(p.lowercased()),%", "%,\(p.lowercased()),%"])
         case .personCluster(let id, _): ("sha256 IN (SELECT sha256 FROM main.faces WHERE person_id=? AND status IN ('confirmed','seed','auto','cluster'))", [id])
         case .folder(let f): ("folder=?", [f])
-        case .issue(let i): ("(','||issues||',') LIKE ? AND \(Self.inPlace)", ["%,\(i.rawValue),%"])
+        case .issue(let i): ("(','||issues||',') LIKE ? AND \(ScoreSQL.openIssue)", ["%,\(i.rawValue),%"])
         case .protected: ("protected=1", [])
         case .tag(let t): ("(','||REPLACE(LOWER(tags),', ',',')||',') LIKE ?", ["%,\(t.lowercased()),%"])
         case .toConfirm: ("people_suggested IS NOT NULL", [])
         case .kind(let k): ("kind=?", [k.rawValue])
         case .safeToClear: ("verdict='junk' AND " + ScoreSQL.cleanupEligibility, [])
-        case .needsEyes: ("verdict='review' AND \(Self.inPlace)", [])
+        case .needsEyes: (ScoreSQL.homeReview, [])
+        case .postponed: (ScoreSQL.postponed, [])
         case .bigStale: ("size_bytes>=\(Self.bigMin) AND (relevance<0.2 OR relevance IS NULL) AND \(Self.inPlace)", [])
         case .expiring: (Self.expiredSQL, [])
         case .paperwork: ("doc_class IS NOT NULL", [])
@@ -237,8 +256,10 @@ final class LibraryStore {
     /// `reader` / `writer`, which have their own connections and never block this thread.
     let db: Database
     let reader: LibraryReader
-    /// A second read connection for small panels (Activity, usage, logs) so they never wait behind the big
-    /// counts and lists on `reader`. It has no folder scope.
+    /// Counts, sidebar lists and Home, on their own connection: a slow count never holds up the grid you're looking at.
+    let counter: LibraryReader
+    /// A read connection for small panels (Activity, usage, logs) so they never wait behind a big
+    /// list. It has no folder scope.
     let side: LibraryReader
     let writer: LibraryWriter
     var config = AppConfig.load()
@@ -252,6 +273,8 @@ final class LibraryStore {
     var activityTab: String = "recovery"
 
     static let pageLimit = 20_000
+
+    var watchedFolders: [String] { (try? db.addedFolders()) ?? [] }
 
     struct Bookmark: Codable {
         var query: ItemQuery
@@ -350,6 +373,8 @@ final class LibraryStore {
     private(set) var matchingTotal = 0
     var isTruncated: Bool { matchingTotal > items.count }
     var loading = false
+    /// Counted, and nothing was ever added: only what helps to start is shown.
+    var isNew: Bool { facetsVersion > 0 && totalCount == 0 && folderStats.isEmpty }
     var selection: Set<String> = [] {
         didSet { if selection != oldValue { refreshSelectedRecord() } }
     }
@@ -360,7 +385,8 @@ final class LibraryStore {
     var anchor: String?
 
     private func rebuildSectionsLocally() {
-        sections = DaySection.group(items, mode: grouping)
+        // Keep the headings as they are while you decide; only a reload may switch between days and months.
+        sections = DaySection.group(items, mode: grouping, grain: sections.first?.grain)
         indexByPath = Dictionary(items.enumerated().map { ($1.path, $0) }, uniquingKeysWith: { a, _ in a })
         var starts: [Int] = []
         starts.reserveCapacity(sections.count)
@@ -508,7 +534,7 @@ final class LibraryStore {
         refreshDrivesTask?.cancel()
         refreshDrivesTask = Task { [weak self] in
             guard let self else { return }
-            let volInfo = await self.reader.volumeStatus()
+            let volInfo = await self.counter.volumeStatus()
             let mounted = await Task.detached(priority: .utility) { DriveRecovery.mounted() }.value
             guard !Task.isCancelled else { return }
             self.knownVolumes = volInfo.all
@@ -584,26 +610,24 @@ final class LibraryStore {
     func confirmRemoveFromLibrary(_ folder: String) {
         Task {
             guard let (files, moved) = try? await writer.libraryFiles(in: folder) else { return }
-            let name = (folder as NSString).lastPathComponent
+            let name = FolderNode.find(folder, in: folderTree)?.label ?? (folder as NSString).lastPathComponent
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = "Remove “\(name)” from Keepwise?"
-            var text = "\(files.fileCountText) in this folder will leave Keepwise's lists."
-            text += "\n\nThe files themselves are not touched. They stay where they are."
-            text += "\n\nNothing is lost: if you add this folder again, its AI results, your choices, tags and reviewed marks come back, with no new AI cost."
-            if moved > 0 { text += "\n\n\(moved.fileCountText) in a Keepwise cleanup folder stay listed, so you can still put them back." }
+            var text = "\(files.fileCountText) will leave Keepwise’s lists. The files themselves stay where they are.\n\nAdd the folder again any time and your choices, tags and AI results come back."
+            if moved > 0 { text += "\n\n\(moved.fileCountText) you moved to Cleanup stay listed, so you can still put them back." }
             alert.informativeText = text
             alert.addButton(withTitle: "Remove from Library")
             alert.addButton(withTitle: "Cancel")
             alert.buttons.first?.hasDestructiveAction = true
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            guard await alert.answer() == .alertFirstButtonReturn else { return }
             do {
-                let result = try await writer.removeFromLibrary(folder)
+                _ = try await writer.removeFromLibrary(folder)
                 if let s = scopeFolder, FolderScope.isInside(s, folder) { scopeFolder = nil }
                 var sel = folderSelection
                 sel.hidden = sel.hidden.filter { !FolderScope.isInside($0, folder) }
                 folderSelection = sel
-                showToast("Removed “\(name)” from the library (\(result.removed.fileCountText)). Nothing on disk was touched; add it again any time to get everything back.")
+                showToast("Removed “\(name)” from Keepwise. Its files are still where they were.")
                 applyScope()
                 refreshCounts()
             } catch { lastError = "\(error)" }
@@ -614,8 +638,56 @@ final class LibraryStore {
     /// Cached folder tree (rebuilt only when folderStats or folderReviews change, not on every SwiftUI body pass).
     private(set) var folderTree: [FolderNode] = []
     private func rebuildFolderTree() {
-        folderTree = FolderNode.build(folderStats, reviews: folderReviews, added: addedFolders)
+        folderTree = FolderNode.build(folderStats, reviews: folderReviews, added: addedFolders, notes: folderNotes)
     }
+
+    // MARK: what a folder is for
+
+    private(set) var folderNotes = FolderNotes() { didSet { rebuildFolderTree() } }
+    /// The folder the "What’s in This Folder?" sheet is open for.
+    var describing: FolderNoteRequest?
+    private var describeTask: Task<Void, Never>?
+
+    /// SQL that leaves out folders which aren't personal (projects, samples, papers, downloads), for the parts of the
+    /// app that are about family photos. Looking inside such a folder shows it all.
+    var personalOnly: String { folderNotes.personalCondition(viewing: scopeFolder) ?? "1=1" }
+
+    /// Saves what you said about a folder, then brings its files up to date in the background.
+    func describe(_ note: FolderNote, undoing: Bool = false) {
+        let previous = describeTask, config = self.config
+        rechecking = true
+        // Shown at once; the files follow.
+        folderNotes = FolderNotes(folderNotes.byPath.values.filter { $0.path != note.path } + [note])
+        describeTask = Task { [weak self] in
+            await previous?.value
+            let result = await Task.detached(priority: .userInitiated) {
+                Result { try Database().describeFolder(note, config: config) }
+            }.value
+            guard let self else { return }
+            rechecking = recheckTask != nil
+            switch result {
+            case .failure(let error): lastError = "Couldn’t save what’s in this folder: \(error.localizedDescription)"
+            case .success(let old) where !undoing && old != note:
+                let name = (note.path as NSString).lastPathComponent
+                showToast(note.isEmpty ? "“\(name)” is handled like any other folder again."
+                          : note.purpose != old.purpose && note.purpose != nil ? "Marked “\(name)” as “\(note.purpose!.title)”." : "Saved what’s in “\(name)”.",
+                          action: "Undo") { [weak self] in self?.describe(old, undoing: true) }
+            case .success: break
+            }
+            reload(countsToo: false)
+            refreshCounts()
+        }
+    }
+
+    /// "Looks like a project": only for a folder nobody has described, and never again after you said no.
+    func folderGuess(_ folder: String) async -> FolderPurpose? {
+        guard folderNotes.covering(folder).isEmpty, !dismissedGuesses.contains(folder),
+              let types = try? await reader.fileTypes(in: folder) else { return nil }
+        return FolderPurpose.guess(folder: folder, extensions: types)
+    }
+
+    private var dismissedGuesses: [String] { UserDefaults.standard.stringArray(forKey: "folderGuessesDismissed") ?? [] }
+    func dismissFolderGuess(_ folder: String) { UserDefaults.standard.set(dismissedGuesses + [folder], forKey: "folderGuessesDismissed") }
     /// Folders you opened or closed in the sidebar tree (folders you never touched follow `isFolderOpen`'s default).
     private var folderOpenState: [String: Bool] = (UserDefaults.standard.dictionary(forKey: "folderOpenState") as? [String: Bool]) ?? [:] {
         didSet { UserDefaults.standard.set(folderOpenState, forKey: "folderOpenState") }
@@ -641,6 +713,8 @@ final class LibraryStore {
         let gen = scopeGeneration
         scopeTask?.cancel()
         reloadTask?.cancel()
+        // Counts for the old folder are no use now: stop them and start again for the new one.
+        if countsTask != nil { countsAgain = true; countsTask?.cancel() }
         selection = []; anchor = nil; lastQuery = nil; loading = true; reviewPath = nil
         batchingFilter = true
         if refinements != SearchFilters() { refinements = SearchFilters() }
@@ -661,20 +735,34 @@ final class LibraryStore {
             return
         }
         Task {
+            var kept: (old: [String: Verdict?], token: UUID?, manager: UndoManager?)?
             do {
                 if keepRest {
                     let paths = try await reader.undecidedReview(in: folder, excluding: hidden)
                     guard Set(hidden) == Set(hiddenFolders).union(offlineDrives), !Task.isCancelled else { return }
                     if !paths.isEmpty {
                         let old = try await writer.restore(Dictionary(uniqueKeysWithValues: paths.map { ($0, Verdict.keep as Verdict?) }), preservingChoices: true)
-                        registerUndo(restoring: old, redo: old.mapValues { _ in Verdict.keep }, name: "Keep undecided files", manager: undoManager)
+                        let um = undoManager
+                        kept = (old, registerUndo(restoring: old, redo: old.mapValues { _ in Verdict.keep }, name: "Keep the Rest", manager: um), um)
                     }
                 }
-                let (n, reviews) = try await writer.markFolderReviewed(folder, hiding: hidden)
+                let (n, reviews, before) = try await writer.markFolderReviewed(folder, hiding: hidden)
                 folderReviews = reviews
-                toast = Toast(text: n > 1 ? "Marked \((folder as NSString).lastPathComponent) and \(n - 1) subfolders reviewed"
-                                       : "Marked \((folder as NSString).lastPathComponent) reviewed")
+                let name = (folder as NSString).lastPathComponent
+                let text = n > 1 ? "\(name) and \((n - 1).formatted()) \(n == 2 ? "subfolder" : "subfolders") marked reviewed" : "\(name) marked reviewed"
+                showToast(kept.map { "Kept \($0.old.count.fileCountText). \(text)" } ?? text, action: "Undo") { [weak self] in
+                    if let kept { self?.performToastUndo(old: kept.old, token: kept.token, manager: kept.manager) }
+                    self?.putBack(before, in: folder)
+                }
             } catch { lastError = "\(error)" }
+            reload(countsToo: false)
+            refreshCounts()
+        }
+    }
+
+    private func putBack(_ marks: [FolderMark], in folder: String) {
+        Task {
+            do { folderReviews = try await writer.putBack(marks, in: folder) } catch { lastError = "\(error)" }
             reload(countsToo: false)
             refreshCounts()
         }
@@ -710,6 +798,12 @@ final class LibraryStore {
         if let n = nextUnreviewedFolder(after: scopeFolder) {
             if filter == .newFiles && folderReviews[n] == nil { filter = .all }
             scopeFolder = n
+            // Show in the sidebar where that is.
+            var level = folderTree
+            while let f = level.first(where: { $0.path != n && FolderScope.isInside(n, $0.path) }) {
+                setFolderOpen(f.path, true)
+                level = f.children
+            }
         }
         else { toast = Toast(text: "Every folder is reviewed") }
     }
@@ -718,11 +812,12 @@ final class LibraryStore {
     var editingPersonId: Int64?
     var toast: Toast?
     var moveRequest: MoveRequest?
+    @ObservationIgnored var homePage: HomePage?
     /// Bumped on every reload so views that read records straight from the database (inspector) refresh too.
     private(set) var revision = 0
 
     init() {
-        let opened: (Database, LibraryReader, LibraryReader, LibraryWriter)
+        let opened: (Database, LibraryReader, LibraryReader, LibraryReader, LibraryWriter)
         let target = Keepwise.defaultDatabaseURL
         let key = "restoreOnLaunch." + target.path
         var startupNotice: String?
@@ -740,7 +835,7 @@ final class LibraryStore {
         }
         while true {
             do {
-                opened = (try Database(), try LibraryReader(), try LibraryReader(), try LibraryWriter())
+                opened = (try Database(), try LibraryReader(), try LibraryReader(), try LibraryReader(), try LibraryWriter())
                 break
             } catch {
                 // A lock, unavailable disk or cache error is not evidence of corruption.
@@ -758,7 +853,8 @@ final class LibraryStore {
                 }
             }
         }
-        (db, reader, side, writer) = opened
+        (db, reader, counter, side, writer) = opened
+        preparingLibrary = (try? !db.hasListIndex()) ?? false
         if let startupNotice { toast = Toast(text: startupNotice) }
         if let startupError { lastError = startupError }
         if let data = UserDefaults.standard.data(forKey: searchesKey) {
@@ -804,6 +900,7 @@ final class LibraryStore {
         Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { guard let self else { return }; Task { await self.writer.syncJournals() } }
         }
+        if preparingLibrary { prepareLibrary() }
         refreshAddedFolders()
         // A folder renamed in Finder while Keepwise was away: look when the app comes back to the front.
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -822,6 +919,19 @@ final class LibraryStore {
     }
 
     // MARK: loading
+
+    /// True while a library from an older version gets its list index (once, up to a minute on a slow disk).
+    private(set) var preparingLibrary = false
+
+    private func prepareLibrary() {
+        Task {
+            // If it can't be built now (busy or full disk), everything still works, only slower; the next launch tries again.
+            do { try await writer.buildListIndex() } catch { NSLog("Keepwise: list index not built: \(error)") }
+            for r in [reader, counter, side] { try? await r.useListIndex() }
+            preparingLibrary = false
+            reload()
+        }
+    }
 
     private var seenVersion: Int64 = -1
     private var lastCountsAt = Date.distantPast
@@ -852,7 +962,7 @@ final class LibraryStore {
                 // A scan or analysis commits every second: recounting 100,000 files each time kept the app busy and
                 // everything else waiting. Counts at most every 30 s, the grid when the work finishes.
                 gridStale = true
-                if Date().timeIntervalSince(lastCountsAt) >= 30 { refreshCounts() }
+                if Date().timeIntervalSince(lastCountsAt) >= (totalCount < 5_000 ? 6 : 30) { refreshCounts() }
             } else {
                 reload()
             }
@@ -966,6 +1076,9 @@ final class LibraryStore {
 
     private var countsTask: Task<Void, Never>?
     private var countsAgain = false
+    /// What the counts on screen were made from. (The day matters too: documents expire.)
+    private struct CountsKey: Equatable { let version: Int64; let folder: String?; let hidden: [String]; let day: Date }
+    private var countsShown: CountsKey?
     private var countsDebounceTask: Task<Void, Never>?
 
     /// Coalesces rapid single-file verdict count refreshes so triaging quickly doesn't trigger a query storm.
@@ -980,12 +1093,18 @@ final class LibraryStore {
 
     func refreshCounts() {
         countsDebounceTask?.cancel()
+        guard !preparingLibrary else { return }   // runs as soon as the index is ready
         if countsTask != nil { countsAgain = true; return }
         lastCountsAt = Date()
+        let folder = scopeFolder, hidden = folderSelection.hiddenFolders(offline: offlineDrives, within: scopeFolder)
         countsTask = Task {
             do {
-                let f = try await reader.facets()
-                let l = try await reader.lists()
+                try await counter.setScope(folder, hiding: hidden)
+                // Only clicked to another list? Then nothing was written and every count still stands.
+                let now = CountsKey(version: await counter.dataVersion(), folder: folder, hidden: hidden, day: Calendar.current.startOfDay(for: Date()))
+                guard now != countsShown else { countsTask = nil; return }
+                // Each part shows as soon as it's ready: counts, then the folder tree, then the longer lists.
+                let f = try await counter.facets()
                 facets = f
                 counts = f.counts
                 sizes = f.bytes
@@ -993,18 +1112,25 @@ final class LibraryStore {
                 kindCounts = f.kinds
                 issueCounts = f.issues
                 freedBytes = f.freedBytes
+                let volInfo = await counter.volumeStatus()
+                knownVolumes = volInfo.all
+                let state = try await counter.folderState()
+                (folderStats, folderReviews) = (state.0, state.1)
+                if state.2 != folderNotes { folderNotes = state.2 }
+                let l = try await counter.lists()
                 categories = l.categories; places = l.places; folders = l.folders
                 people = l.people; suggestedCounts = l.suggested; tags = l.tags
                 persons = l.persons; edges = l.edges
                 units = l.units; docClasses = l.docClasses
-                let volInfo = await reader.volumeStatus()
-                knownVolumes = volInfo.all
-                (folderStats, folderReviews) = try await reader.folderState()
                 facetsVersion += 1
                 let statsVolumes = Set(folderStats.compactMap { DriveRecovery.volume($0.path) })
+                countsShown = now
                 applyOfflineDrives(known: volInfo.all.union(statsVolumes))
+            } catch is CancellationError {
             } catch { lastError = "\(error)" }
             countsTask = nil
+            // A folder being added right now goes to its own place in the tree at once, not when the scan ends.
+            refreshAddedFolders()
             if countsAgain { countsAgain = false; refreshCounts() }
         }
     }
@@ -1201,14 +1327,25 @@ final class LibraryStore {
         }
     }
 
+    /// The labels a comparison is saving, so Review can wait for them before it goes on.
+    private(set) var comparisonWork: Task<Void, Never>?
+    /// Takes the last comparison back, for Review's own Undo while its window is open.
+    @ObservationIgnored private(set) var undoComparison: (@MainActor () async -> Void)?
+    @ObservationIgnored private var restoreWork: Task<Void, Never>?
+
     func applyComparison(_ changes: [String: Verdict?], winner: MediaRecord, records: [MediaRecord]) {
-        Task {
+        undoComparison = nil
+        comparisonWork = Task {
             do {
                 let old = try await writer.restore(changes, comparison: (winner, records))
                 guard !old.isEmpty else { reload(); return }
                 let applied = changes.filter { old.keys.contains($0.key) }
                 let um = undoManager
                 let token = registerUndo(restoring: old, redo: applied, name: "Compare photos", manager: um)
+                undoComparison = { [weak self] in
+                    self?.performToastUndo(old: old, token: token, manager: um)
+                    await self?.restoreWork?.value
+                }
                 reload()
                 showToast("Updated \(old.count.fileCountText). No files moved.", action: "Undo") { [weak self] in
                     self?.performToastUndo(old: old, token: token, manager: um)
@@ -1231,13 +1368,14 @@ final class LibraryStore {
             latestUndoToken = t
             latestUndoName = actionName
             token = t
-            um.registerUndo(withTarget: self) { store in
-                MainActor.assumeIsolated {
-                    if store.latestUndoToken == t { store.latestUndoToken = nil }
-                    store.restoreVerdicts(old)
+            um.step(actionName) {
+                um.registerUndo(withTarget: self) { store in
+                    MainActor.assumeIsolated {
+                        if store.latestUndoToken == t { store.latestUndoToken = nil }
+                        store.restoreVerdicts(old)
+                    }
                 }
             }
-            um.setActionName(actionName)
         }
         let label = count == 1 ? "Saved 1 review choice" : "Saved \(count.formatted()) review choices"
         showToast(label, action: "Undo") { [weak self] in
@@ -1248,7 +1386,7 @@ final class LibraryStore {
     /// Bulk edits above this size run as a job with progress.
     static let bulkJobThreshold = 2_000
 
-    private func confirmKeepOverride(keptCount: Int, totalCount: Int) -> Bool {
+    private func confirmKeepOverride(keptCount: Int, totalCount: Int) async -> Bool {
         let alert = NSAlert()
         alert.alertStyle = .warning
         if totalCount == 1 {
@@ -1263,7 +1401,7 @@ final class LibraryStore {
         alert.addButton(withTitle: "Leave as Keep")
         alert.addButton(withTitle: "Mark for Cleanup")
         alert.buttons.last?.hasDestructiveAction = true
-        return alert.runModal() == .alertSecondButtonReturn
+        return await alert.answer() == .alertSecondButtonReturn
     }
 
     @discardableResult
@@ -1272,14 +1410,17 @@ final class LibraryStore {
         guard !list.isEmpty else { return nil }
         if v == .junk {
             if list.count == 1, let rec = selectedRecord, rec.path == list[0] {
-                if rec.userVerdict == .keep, !confirmKeepOverride(keptCount: 1, totalCount: 1) {
-                    return nil
+                if rec.userVerdict == .keep {
+                    return Task {
+                        guard await confirmKeepOverride(keptCount: 1, totalCount: 1) else { return }
+                        await performSetVerdict(v, for: list, undo: undo, quiet: quiet)?.value
+                    }
                 }
             } else {
                 return Task {
                     let kept = await reader.manuallyKeptPaths(in: list)
-                    if !kept.isEmpty, !confirmKeepOverride(keptCount: kept.count, totalCount: list.count) {
-                        return
+                    if !kept.isEmpty {
+                        guard await confirmKeepOverride(keptCount: kept.count, totalCount: list.count) else { return }
                     }
                     await performSetVerdict(v, for: list, undo: undo, quiet: quiet)?.value
                 }
@@ -1334,10 +1475,12 @@ final class LibraryStore {
     @discardableResult
     func restoreVerdicts(_ old: [String: Verdict?], quiet: Bool = false) -> Task<Void, Never> {
         if !quiet || !reviewOpen { applyLocally(old) }
-        return Task {
+        let work = Task {
             do { try await writer.restore(old) } catch { lastError = "\(error)" }
             if !quiet { reload() }
         }
+        restoreWork = work
+        return work
     }
 
     /// Edit ▸ Undo puts `old` back; while undoing it registers `new` again, so Redo works.
@@ -1347,14 +1490,15 @@ final class LibraryStore {
         let token = UUID()
         latestUndoToken = token
         latestUndoName = name
-        manager.registerUndo(withTarget: self) { store in
-            MainActor.assumeIsolated {
-                if store.latestUndoToken == token { store.latestUndoToken = nil }
-                store.registerUndo(restoring: new, redo: old, name: name, manager: manager)
-                store.restoreVerdicts(old)
+        manager.step(name) {
+            manager.registerUndo(withTarget: self) { store in
+                MainActor.assumeIsolated {
+                    if store.latestUndoToken == token { store.latestUndoToken = nil }
+                    store.registerUndo(restoring: new, redo: old, name: name, manager: manager)
+                    store.restoreVerdicts(old)
+                }
             }
         }
-        manager.setActionName(name)
         return token
     }
 
@@ -1366,7 +1510,8 @@ final class LibraryStore {
             guard let v else { return false }   // clearing: the AI verdict comes back; the reload decides
             switch filter {
             case .verdict(let fv): return v != fv
-            case .needsEyes: return v != .review
+            case .needsEyes: return true
+            case .postponed: return v != .review
             case .safeToClear: return v != .junk
             case .unanalysed: return true
             default: return false
@@ -1472,15 +1617,16 @@ extension Int64 {
     var bytesText: String { ByteCountFormatter.string(fromByteCount: self, countStyle: .file) }
 }
 
-/// Grid section: one day (with the most common place that day), one document class / folder type, or one flat section.
+/// Grid section: one day, month or year (with the most common place), one document class / folder type, or one flat section.
 struct DaySection: Identifiable, Sendable {
     enum Mode: Sendable { case day, docClass, unit, none }
     let id: String
     let title: String
     let subtitle: String?
     let items: [MediaItem]
+    var grain: DateGrain?
 
-    static func group(_ items: [MediaItem], mode: Mode) -> [DaySection] {
+    static func group(_ items: [MediaItem], mode: Mode, grain: DateGrain? = nil) -> [DaySection] {
         switch mode {
         case .none:
             return items.isEmpty ? [] : [DaySection(id: "all", title: "", subtitle: nil, items: items)]
@@ -1499,12 +1645,17 @@ struct DaySection: Identifiable, Sendable {
                 bucket.append(i)
             }
             flush()
+            // Three headings with one file under each say less than the files do: their labels already name the type.
+            if out.count > 1, items.count < out.count * 3 { return [DaySection(id: "all", title: "", subtitle: nil, items: items)] }
             return out
         case .day:
             break
         }
         let cal = Calendar.current
         let thisYear = cal.component(.year, from: Date())
+        let days = items.map { i in i.date.map { let c = cal.dateComponents([.year, .month, .day], from: $0); return c.year! * 10_000 + c.month! * 100 + c.day! } ?? -1 }
+        let grain = grain ?? DateGrain.fitting(days)
+        if grain == .whole { return items.isEmpty ? [] : [DaySection(id: "all", title: "", subtitle: nil, items: items, grain: grain)] }
         var out: [DaySection] = []
         var bucket: [MediaItem] = []
         var currentKey: Int?
@@ -1512,16 +1663,23 @@ struct DaySection: Identifiable, Sendable {
             guard let key = currentKey, !bucket.isEmpty else { return }
             let date = bucket.first?.date
             let title = date.map { d -> String in
-                let sameYear = cal.component(.year, from: d) == thisYear
-                return d.formatted(.dateTime.weekday(.wide).day().month(.wide).year(sameYear ? .omitted : .defaultDigits))
+                switch grain {
+                case .day:
+                    let sameYear = cal.component(.year, from: d) == thisYear
+                    return d.formatted(.dateTime.weekday(.wide).day().month(.wide).year(sameYear ? .omitted : .defaultDigits))
+                case .month: return d.formatted(.dateTime.month(.wide).year())
+                case .year, .whole: return d.formatted(.dateTime.year())
+                }
             } ?? "Undated"
             var places: [String: Int] = [:]
             for i in bucket { if let p = i.place?.shortPlace { places[p, default: 0] += 1 } }
-            out.append(DaySection(id: "\(key)-\(out.count)", title: title, subtitle: places.max { $0.value < $1.value }?.key, items: bucket))
+            // A whole month is only "in Goa" when most of its photos are.
+            let place = places.max { $0.value < $1.value }.flatMap { grain == .day || $0.value * 2 > bucket.count ? $0.key : nil }
+            out.append(DaySection(id: "\(key)-\(out.count)", title: title, subtitle: place, items: bucket, grain: grain))
             bucket = []
         }
-        for item in items {
-            let key = item.date.map { let c = cal.dateComponents([.year, .month, .day], from: $0); return c.year! * 10_000 + c.month! * 100 + c.day! } ?? -1
+        for (item, day) in zip(items, days) {
+            let key = grain.key(day)
             if key != currentKey { flush(); currentKey = key }
             bucket.append(item)
         }
@@ -1539,7 +1697,7 @@ extension IssueKind {
         case .tiny: "Thumbnails and icons, too small to print or view."
         case .forwarded, .promo, .meme: "Forwards, greetings and ads you didn't make."
         case .accidental: "Pocket shots and blank frames."
-        case .similar: "Weaker versions of a shot you're keeping."
+        case .similar: "A better photo of the same moment is in your library."
         case .largeVideo, .largeFile: "Taking the most space."
         case .temporary: "Leftovers from downloads and apps."
         case .installer: "Installers you've already used."

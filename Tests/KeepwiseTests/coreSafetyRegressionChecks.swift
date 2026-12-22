@@ -132,6 +132,17 @@ func sharePrivacyChecks() throws {
         check(!detailed.contains("RawTakeoutName"))
         check(detailed.contains("\"-33.8688\""))
 
+        // The app's spreadsheet: plain words, no private files, and folders or places only when asked for.
+        let sheet = SharePrivacy.spreadsheet([ok, sensitive, unit], includeDetails: false) { $0 == .keep ? "Keep" : "Other" }
+        let sheetLines = sheet.components(separatedBy: "\r\n").filter { !$0.isEmpty }
+        check(sheetLines.count == 2 && sheetLines[0].hasSuffix("Name,Type,Date,Size (bytes),Your choice,Suggestion"))
+        check(sheetLines[1].contains("beach.jpg") && sheetLines[1].contains("\"Keep\""))
+        check(!sheet.contains("ConfirmedPerson") && !sheet.contains("-33.8688") && !sheet.contains(root.path))
+        let full = SharePrivacy.spreadsheet([ok], includeDetails: true) { _ in "Keep" }
+        check(full.contains("\"'=CMD('calc')\"") && full.contains("ConfirmedPerson") && full.contains(",-33.8688,"))
+        let columns = full.components(separatedBy: "\r\n")[0].components(separatedBy: ",").count
+        check(columns == 16)
+
         // LibraryActions.csv(includePrivate: true) opts into including sensitive records.
         check(LibraryActions.csv([ok, sensitive]).split(separator: "\n").count == 2)
         check(LibraryActions.csv([ok, sensitive], includePrivate: true).split(separator: "\n").count == 3)
@@ -682,6 +693,9 @@ func futureDocumentAndPrivacyPromptChecks() throws {
     var expiredTicket = MediaRecord(file: URL(fileURLWithPath: "/docs/OldFlight.pdf"), kind: .document, digest: "t2", size: 100)
     expiredTicket.docClass = "ticket"
     expiredTicket.expires = DateSanity.make(2022, 1, 1)!
+    // Shown as the day of the trip, not the later day the file stops being worth keeping.
+    check(expiredTicket.ticketDay == DateSanity.make(2021, 7, 1)!)
+    check(ticketRec.ticketDay == farFuture)
     check(Rules.onDevice(expiredTicket, now: now)?.0 == .junk)
 
     // Future-dated generic document without docClass is still protected from auto-junk.
@@ -712,10 +726,10 @@ func futureDocumentAndPrivacyPromptChecks() throws {
     check(descPrompt.contains("Mask account, card and ID numbers as XXXX1234"))
     check(!Prompts.cloudDisclosure.isEmpty)
 
-    // Learning suggestion wording uses "marked ... for cleanup — mark the other ... for cleanup".
+    // Learning suggestion wording: what you did, then the question.
     let sug = Learning.Suggestion(key: "source:whatsapp", verdict: .junk, labelled: 10, agreeing: 10, count: 25, bytes: 1_000_000)
     check(sug.description.contains("You marked 10 of 10"))
-    check(sug.description.contains("for cleanup — mark the other 25 for cleanup"))
+    check(sug.description.contains("for cleanup. Mark the other 25 too"))
     check(!sug.description.lowercased().contains("junk"))
 }
 

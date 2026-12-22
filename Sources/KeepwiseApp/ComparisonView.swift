@@ -52,14 +52,16 @@ struct ComparisonView: View {
             else {
                 let eligible = records.filter { $0.canFlagForCleanup && $0.userVerdict == nil }.count
                 let folders = Set(records.map(\.folder)).count
-                Text("\(records.count.fileCountText) in \(folders == 1 ? "one folder" : "\(folders) folders"). Zoom and drag one preview to inspect them together.")
+                Text((folders == 1 ? "" : "These \(records.count) files are in \(folders) folders. ") + "Zoom or drag one picture and the others follow, so you can check faces and focus.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 GeometryReader { geo in
+                    // As many side by side as fit; the rest is a scroll away.
+                    let columns = CGFloat(min(records.count, max(2, Int(geo.size.width / Theme.sz(280)))))
                     ScrollView([.horizontal, .vertical]) {
                         LazyHStack(alignment: .top, spacing: 14) {
                             ForEach(records.indices, id: \.self) { index in
-                                card(index, eligible: eligible, height: max(168, min(340, geo.size.height - Theme.sz(180))))
-                                    .frame(width: max(300, (geo.size.width - 14) / 2))
+                                card(index, eligible: eligible, showFolder: folders > 1, height: max(168, geo.size.height - Theme.sz(folders > 1 ? 205 : 168)))
+                                    .frame(width: max(260, (geo.size.width - 14 * (columns - 1)) / columns))
                             }
                         }
                         .padding(.vertical, 4)
@@ -68,7 +70,7 @@ struct ComparisonView: View {
             }
         }
         .padding(18)
-        .frame(minWidth: Theme.scale > 1 ? idealSize.width : 740, idealWidth: idealSize.width, minHeight: 500, idealHeight: idealSize.height)
+        .frame(width: sheetSize.width, height: sheetSize.height)
         .disabled(saving)
         .interactiveDismissDisabled(saving)
         .shortcutGuide(inReview: true, comparison: true)
@@ -81,9 +83,9 @@ struct ComparisonView: View {
         }
         .alert(item: $plan) { plan in
             let skipped = plan.omitted == 0 ? "" : " \(plan.omitted.fileCountText) will stay unchanged because of earlier choices, protection, privacy or availability."
-            return Alert(title: Text("Keep “\(plan.winner.filename)” and flag \(plan.flagCount.fileCountText) for cleanup?"),
+            return Alert(title: Text("Keep “\(plan.winner.filename)” and mark the other \(plan.flagCount == 1 ? "one" : plan.flagCount.formatted()) for cleanup?"),
                          message: Text("Only labels will change. No files will move.\(skipped) You can undo this as one change."),
-                         primaryButton: .default(Text("Apply Labels")) {
+                         primaryButton: .default(Text("Keep Only This One")) {
                              VoiceOver.announce("Kept \(plan.winner.filename) and marked \(plan.flagCount.fileCountText) for cleanup")
                              store.applyComparison(plan.changes, winner: plan.winner, records: records)
                              dismiss()
@@ -91,14 +93,11 @@ struct ComparisonView: View {
         }
     }
 
-    /// Standard text: a comfortable fixed size. Bigger text: as large as the window, so the photos and the Keep
-    /// buttons still fit.
-    private var idealSize: CGSize {
-        guard Theme.scale > 1, let f = (NSApp.mainWindow ?? NSApp.keyWindow)?.contentLayoutRect.size else {
-            return CGSize(width: 920, height: 610)
-        }
-        return CGSize(width: max(920, f.width - 24), height: max(610, f.height - 8))
-    }
+    /// Nearly as large as the window: the bigger the pictures, the easier the choice.
+    private let sheetSize: CGSize = {
+        let f = NSApp.libraryWindow?.contentLayoutRect.size ?? CGSize(width: 1200, height: 800)
+        return CGSize(width: max(740, f.width - 60), height: max(480, f.height - 30))
+    }()
 
     @ViewBuilder private var headerActions: some View {
         ZoomControls(zoom: $zoom)
@@ -125,32 +124,41 @@ struct ComparisonView: View {
         }
     }
 
-    private func card(_ index: Int, eligible: Int, height: CGFloat) -> some View {
+    private func card(_ index: Int, eligible: Int, showFolder: Bool, height: CGFloat) -> some View {
         let r = records[index]
         let offline = DriveRecovery.volume(r.path).map(store.offlineDrives.contains) ?? false
         let count = eligible - (r.canFlagForCleanup && r.userVerdict == nil ? 1 : 0)
         return VStack(alignment: .leading, spacing: 8) {
             ComparisonImage(record: r, offline: offline, zoom: $zoom).frame(height: height)
+                .overlay(alignment: .topLeading) {
+                    if r.bestOfGroup == true {
+                        Label("Suggested best", systemImage: "star.fill").font(.system(size: Theme.sz(11.5), weight: .semibold))
+                            .foregroundStyle(.white).padding(.horizontal, 9).padding(.vertical, 5)
+                            .solidBackground(Theme.indigo, in: Capsule()).padding(8)
+                    }
+                }
             VStack(alignment: .leading, spacing: 4) {
                 Text(r.filename).fontWeight(.semibold).lineLimit(2).truncationMode(.middle).help(r.filename)
-                if let verdict = r.effectiveVerdict { VerdictPill(verdict: verdict) }
+                if let verdict = r.effectiveVerdict { VerdictPill(verdict: verdict, chosen: r.userVerdict != nil) }
             }
-            Text((r.folder as NSString).abbreviatingWithTildeInPath)
-                .font(.system(size: Theme.sz(12))).foregroundStyle(.secondary)
-                .lineLimit(2).truncationMode(.middle).help(r.path)
+            if showFolder {
+                Label((r.folder as NSString).lastPathComponent, systemImage: "folder")
+                    .font(.system(size: Theme.sz(12))).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.middle).help(r.path)
+            }
             FlowLayout(spacing: 8) {
                 if let d = r.bestDate {
                     Text(d.formatted(date: .abbreviated, time: .omitted))
                     Text(d.formatted(date: .omitted, time: .shortened))
                 }
-                if let w = r.width, let h = r.height { Text("\(w)×\(h)") }
+                if let w = r.width, let h = r.height { Text(verbatim: "\(w) × \(h)") }
                 Text(r.sizeBytes.bytesText)
                 if !simple, let sharp = r.vision.sharpness {
                     Text("Sharpness \(Double(sharp).formatted(.number.precision(.fractionLength(1))))")
                 }
             }
             .font(.system(size: Theme.sz(12))).foregroundStyle(.secondary).monospacedDigit()
-            VStack(alignment: .leading, spacing: 8) {
+            FlowLayout(spacing: 8) {
                 Button(r.userVerdict == .keep ? "Kept" : "Keep") {
                     let previous = r.userVerdict
                     saving = true
@@ -173,22 +181,19 @@ struct ComparisonView: View {
                 .scaledButton(14, weight: .semibold)
                 .accessibilityLabel("Keep \(r.filename) in \(r.folder)")
                 if count > 0 && r.availableForReview {
-                    Button("Keep and flag \(count) \(count == 1 ? "other" : "others")…") {
+                    Button("Keep Only This One…") {
                         plan = Plan(winner: r, changes: ComparisonDecisions.changes(keeping: r.path, in: records),
                                     flagCount: count, omitted: records.count - count - 1)
                     }
-                    .scaledButton()
-                    .fixedSize(horizontal: false, vertical: true)
-                    .help("Mark the other eligible files for cleanup. You will review the count first.")
-                    .accessibilityLabel("Keep \(r.filename) and flag \(count) other files for cleanup")
+                    .scaledButton(14, weight: .semibold, prominent: r.bestOfGroup == true)
+                    .help("Keep this one and mark the other \(count.formatted()) for cleanup. Asks first, and nothing moves yet.")
+                    .accessibilityLabel("Keep \(r.filename) and mark \(count) other files for cleanup")
                 }
             }
             VStack(alignment: .leading, spacing: 4) {
                 if offline { Label("Offline · saved preview", systemImage: "externaldrive.badge.questionmark").foregroundStyle(Theme.marigold) }
                 else if !r.availableForReview { Label("Unavailable", systemImage: "questionmark.folder") }
                 else if !r.canFlagForCleanup { Label("Protected or private", systemImage: "lock") }
-                if r.bestOfGroup == true { Label("Suggested best shot", systemImage: "star.fill").foregroundStyle(Theme.indigo) }
-                if r.path == request.paths.first { Text("Selected").foregroundStyle(.secondary) }
             }
             .font(.system(size: Theme.sz(12)))
         }

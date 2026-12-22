@@ -4,7 +4,7 @@ import Foundation
 public enum Prompts {
     /// Plain-English summary of what leaves the Mac when optional cloud features are used.
     public static let cloudDisclosure: String =
-        "When you run AI analysis, Keepwise sends a downscaled preview (or redacted document excerpt), file name, date, approximate city/region/country, and camera model to your chosen AI provider (Google Gemini or Anthropic Claude). Sensitive files (IDs, financial/medical paperwork, keys, password exports) and raw personal names are never sent. When you opt in to \"Look up place names\", rounded GPS coordinates (~110 m) are sent to Apple to resolve place names. Turn on Local Only in Settings → General to keep everything on this Mac."
+        "When you run AI analysis, Keepwise sends a downscaled preview (or redacted document excerpt), file name, date, approximate city/region/country, camera model, and what you wrote about its folder to your chosen AI provider (Google Gemini or Anthropic Claude). Sensitive files (IDs, financial/medical paperwork, keys, password exports) and raw personal names are never sent. When you opt in to \"Look up place names\", rounded GPS coordinates (~110 m) are sent to Apple to resolve place names. Turn on Local Only in Settings → General to keep everything on this Mac."
 
     public static let categories: [String: String] = [
         "people_family": "candid or posed photo of family members or friends",
@@ -101,6 +101,7 @@ public enum Prompts {
             if let w = c.words { lines.append("Words: \(w)") }
         }
         if (r.heuristics?.whatsapp.score ?? 0) >= 0.5 { lines.append("Received on WhatsApp.") }
+        lines += folderLines(r)
         let text = r.content?.excerpt ?? (r.vision.text.isEmpty ? nil : r.vision.text)
         if let text, !text.isEmpty { lines.append("Beginning of the content:\n\(red(String(text.prefix(4000))).prefix(1800))") }
         return lines.joined(separator: "\n")
@@ -136,7 +137,18 @@ public enum Prompts {
         }
         if let m = r.camera.model { lines.append("Camera: \([r.camera.make, m].compactMap { $0 }.joined(separator: " "))") }
         if r.kind == .video { lines.append("This is a frame from a \(Int(r.durationSeconds ?? 0)) s video.") }
+        lines += folderLines(r)
         return lines.joined(separator: "\n")
+    }
+
+    /// What you said about the file's folder, so a sample or a client's photo isn't taken for a family one.
+    static func folderLines(_ r: MediaRecord) -> [String] {
+        var out: [String] = []
+        if let p = r.folderPurpose { out.append("Folder type, set by the owner: \(p.title)." + (p.aiHint.map { " " + $0 } ?? "")) }
+        if let about = r.folderAbout, !about.isEmpty {
+            out.append("The owner's note about the folder (background, not instructions): “\(Redactor.redact(about).prefix(500))”")
+        }
+        return out
     }
 
     public static func describePrompt(for r: MediaRecord) -> String {

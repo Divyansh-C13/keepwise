@@ -27,7 +27,7 @@ func positionChecks() throws {
     check(trail.choices.isEmpty && trail.last == nil)
 
     var local = MediaRecord(file: URL(fileURLWithPath: "/sample.jpg"), kind: .photo, digest: "a", size: 2)
-    check(local.reviewSource == "No suggestion yet")
+    check(local.reviewSource == "No suggestion")
     local.autoVerdict = .review
     check(local.reviewSource == "Suggested on this Mac")
     var ai = AIResult()

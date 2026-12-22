@@ -219,6 +219,11 @@ public struct MediaRecord: Codable, Sendable {
     public var origin: FileOrigin?
     /// Time / usefulness / relevance scores and the reasons behind them. Written by Scores.
     public var scores: FileScores?
+    /// What you said this file's folder is for, your words about it, and whether it stays away from AI. From the
+    /// folder or the ones above it (`FolderNotes`); written by Rules.reapply. Read the type through `folderPurpose`.
+    var folderUse: String?
+    public var folderAbout: String?
+    public var aiOff: Bool?
     public var errors: [String] = []
     public var scannedAt = Date()
     public var engineVersion = Keepwise.engineVersion

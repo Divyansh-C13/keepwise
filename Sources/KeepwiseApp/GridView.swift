@@ -108,6 +108,10 @@ struct GridView: View {
                     let ordered = store.items.filter { store.selection.contains($0.path) && !isUnavailable($0) }.map(\.path)
                     QuickLookCoordinator.shared.updateIfVisible(paths: ordered)
                 }
+                // The details panel, the size slider and the window's width change the columns: stay on your file.
+                .onChange(of: columns) {
+                    if let path = store.anchor, store.selection.contains(path) { proxy.scrollTo(path, anchor: .center) }
+                }
                 .onChange(of: store.anchor, initial: true) {
                     if let path = store.anchor, store.selection.count == 1 { proxy.scrollTo(path) }
                 }
@@ -116,7 +120,7 @@ struct GridView: View {
 
     private var scrollGrid: some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: thumbSize, maximum: thumbSize * 1.35), spacing: Self.spacing)],
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: thumbSize, maximum: .infinity), spacing: Self.spacing)],
                       alignment: .leading, spacing: Self.spacing, pinnedViews: [.sectionHeaders]) {
                 ForEach(store.sections) { section in
                     Section {
@@ -279,7 +283,8 @@ struct DayHeader: View {
                 }
             }
             Spacer()
-            Text("\(section.items.count)").font(Theme.data).foregroundStyle(.tertiary)
+            Text(section.items.count.formatted()).font(Theme.data).foregroundStyle(.secondary)
+                .accessibilityLabel(section.items.count.fileCountText)
         }
         .padding(.top, 18).padding(.bottom, 8)
         .frame(maxWidth: .infinity)
@@ -293,6 +298,7 @@ struct Tile: View {
     let item: MediaItem
     let selected: Bool
     @State private var image: NSImage?
+    @State private var noPreview = false
     @State private var hover = false
 
     private var dimmed: Bool { item.verdict == .junk || item.verdict == .duplicate || item.moved }
@@ -311,7 +317,7 @@ struct Tile: View {
             .contentShape(Rectangle())
             .onHover { hover = $0 }
             .task(id: item.path + item.sha + String(offline)) {
-                image = nil
+                image = nil; noPreview = false
                 if offline {
                     image = await ThumbnailStore.shared.savedPreview(path: item.path, sha: item.sha)
                     return
@@ -320,10 +326,12 @@ struct Tile: View {
                 // as soon as the tile scrolls away.
                 guard item.unit == nil, !item.missing else { return }
                 image = await ThumbnailStore.shared.thumbnail(path: item.path, sha: item.sha, kind: item.kind)
+                if !Task.isCancelled { noPreview = image == nil }
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(item.title ?? item.filename)
-            .accessibilityValue([item.verdict?.displayName ?? "No suggestion yet", offline ? "Offline" : nil, item.missing ? "missing" : nil,
+            .accessibilityLabel([item.title ?? item.filename, item.unit?.unitSingular ?? item.kind.spokenName,
+                                 item.date?.formatted(date: .long, time: .omitted)].compactMap { $0 }.joined(separator: ", "))
+            .accessibilityValue([item.verdict?.displayName ?? "No suggestion", offline ? "Offline" : nil, item.missing ? "missing" : nil,
                                  item.sensitive ? "private" : nil, item.isProtected ? "protected" : nil,
                                  item.moved ? "moved out" : nil, item.bestOfGroup == true ? "best shot" : nil, item.docClass?.docClassTitle].compactMap { $0 }.joined(separator: ", "))
             .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
@@ -343,7 +351,7 @@ struct Tile: View {
                         Image(systemName: "folder.fill").font(.system(size: Theme.sz(46), weight: .regular))
                             .foregroundStyle(Theme.indigo.opacity(0.85))
                         Image(systemName: u.unitSymbol).font(.system(size: Theme.sz(13), weight: .bold)).foregroundStyle(.white)
-                            .frame(width: Theme.sz(26), height: Theme.sz(26)).background(Theme.marigold, in: Circle())
+                            .frame(width: Theme.sz(26), height: Theme.sz(26)).solidBackground(Theme.marigold, in: Circle())
                             .overlay(Circle().strokeBorder(.white.opacity(0.8), lineWidth: 1))
                             .offset(x: 6, y: 4)
                     }
@@ -367,6 +375,8 @@ struct Tile: View {
             Image(nsImage: image).resizable().scaledToFill()
                 .saturation(dimmed ? 0.25 : 1)
                 .opacity(dimmed ? 0.55 : 1)
+        } else if noPreview {
+            placeholder(item.kind.symbol, "No preview", .secondary)
         } else {
             Rectangle().fill(Color.primary.opacity(0.05))
         }
@@ -393,14 +403,14 @@ struct Tile: View {
 
     @ViewBuilder private var kindBadge: some View {
         HStack(spacing: 3) {
-            if !item.kind.isVisualMedia && item.unit == nil {
+            if (!item.kind.isVisualMedia || noPreview) && item.unit == nil {
                 badge(URL(fileURLWithPath: item.path).pathExtension.uppercased(), item.kind.tint)
             }
             if let d = item.docClass { badge(d.docClassTitle.uppercased(), Theme.slate) }
         }
-        .padding(.leading, 6).padding(.bottom, item.kind.isVisualMedia && item.unit == nil ? 6 : 26)
+        .padding(.leading, 6).padding(.bottom, item.kind.isVisualMedia && item.unit == nil && !noPreview ? 6 : 26)
         .opacity(hover ? 0 : 1)
-        if item.kind == .video && item.docClass == nil {
+        if item.kind == .video && item.docClass == nil && !noPreview {
             Image(systemName: "play.fill").font(.system(size: Theme.sz(10), weight: .bold)).foregroundStyle(.white)
                 .shadow(radius: 2).padding(7)
                 .opacity(hover ? 0 : 1)
@@ -410,7 +420,7 @@ struct Tile: View {
     private func badge(_ text: String, _ color: Color) -> some View {
         Text(text).font(.system(size: Theme.sz(8.5), weight: .heavy)).foregroundStyle(.white).lineLimit(1)
             .padding(.horizontal, 5).padding(.vertical, 2)
-            .background(color, in: RoundedRectangle(cornerRadius: 3))
+            .solidBackground(color, in: RoundedRectangle(cornerRadius: 3))
     }
 
     /// Keep the symbol legible over both bright and dark photos.
@@ -443,7 +453,7 @@ struct Tile: View {
 
     private func mark(_ symbol: String, _ color: Color) -> some View {
         Image(systemName: symbol).font(.system(size: Theme.sz(8.5), weight: .bold)).foregroundStyle(.white)
-            .frame(width: Theme.sz(18), height: Theme.sz(18)).background(color, in: Circle())
+            .frame(width: Theme.sz(18), height: Theme.sz(18)).solidBackground(color, in: Circle())
             .overlay(Circle().strokeBorder(.white.opacity(0.7), lineWidth: 1))
     }
 
@@ -451,7 +461,7 @@ struct Tile: View {
         VStack(alignment: .leading, spacing: 1) {
             Text(item.title ?? item.filename).font(Theme.caption(12)).lineLimit(2)
             HStack(spacing: 6) {
-                if let d = item.date { Text(d.formatted(date: .omitted, time: .shortened)) }
+                if let d = item.date { Text(d.formatted(date: .abbreviated, time: .omitted)).lineLimit(1) }
                 if item.sizeBytes > 0 { Text(item.sizeBytes.bytesText) }
             }
             .font(.system(size: Theme.sz(10.5))).opacity(0.8)

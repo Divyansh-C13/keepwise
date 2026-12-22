@@ -138,7 +138,8 @@ public enum Scores {
         let (J, jWhy) = junk(r, kinds: kinds, issues: issues)
 
         var aiTerm = 0.0
-        if let k = d?.keep {
+        // The AI is asked about a family archive: that says nothing about project files, samples or filed papers.
+        if let k = d?.keep, r.folderPurpose?.keepsEverything != true {
             let p = min(0.999, max(0.001, k))
             aiTerm = w.ai * min(w.aiClip, max(-w.aiClip, log(p / (1 - p))))
         }
@@ -160,7 +161,7 @@ public enum Scores {
         if C > 0, let city { why.append((w.relevance * 0.7 * C * 0.7, "taken in \(city), where you are now")) }
         if let jWhy, !(X > 0 && jWhy == phrase(.outdated)) { why.append((-junkTerm, jWhy)) }
         if X > 0, let e = r.expires {
-            why.append((-w.expiry * X, "\(docName(r.docClass) ?? "document") expired \(monthYear(e))"))
+            why.append((-w.expiry * X, r.ticketDay.map { "trip was in \(monthYear($0))" } ?? "\(docName(r.docClass) ?? "document") expired \(monthYear(e))"))
         }
         if aiTerm != 0, let k = d?.keep { why.append((aiTerm * 0.8, "AI: \(Int((k * 100).rounded()))% worth keeping")) }
         if let priorWhy, abs(prior) >= 0.3 { why.append((prior, priorWhy)) }
@@ -176,10 +177,11 @@ public enum Scores {
             reasons.append(ByteCountFormatter.string(fromByteCount: r.sizeBytes, countStyle: .file))
         }
 
-        // Priority for the review queue: uncertain × big × part of a big similar group.
+        // Priority for the review queue: uncertain × big × part of a big similar group. Worked out for decided files
+        // too: the list hides it while a choice stands, and taking the choice back puts the file where it was.
         let group = ctx.groupSizes[groupKey(r)] ?? 1
         var priority = 0.0
-        if r.userVerdict == nil && r.missing != true && r.movedTo == nil {
+        if r.missing != true && r.movedTo == nil {
             let mb = Double(r.sizeBytes) / 1_048_576
             let raw = (1 - abs(2 * keep - 1)) * sqrt(max(mb, 0.05)) * (1 + log2(Double(max(1, group))))
             priority = raw / (raw + 10)        // monotone squash into 0…1 (ordering is what matters)
@@ -261,6 +263,9 @@ public enum Scores {
         let wa = (r.heuristics?.whatsapp.score ?? 0) >= 0.5 || agent?.contains("whatsapp") == true
         let forward = kinds.contains(.forwarded) || kinds.contains(.promo) || kinds.contains(.meme)
             || (d?.forwarded ?? 0) >= 0.7 || ["meme_greeting", "forwarded_promo"].contains(d?.category ?? "")
+        if let p = r.folderPurpose, p.keepsEverything {
+            return (0.9, p == .papers ? "filed with your papers" : p == .project ? "part of your project" : "one of your samples")
+        }
         let publicMedia = ["art_wallpaper", "product_shopping", "software_installer"].contains(d?.category ?? "")
         let downloaded = isDownload(r)
         if let unit, buildUnits.contains(unit) { v = 0.05; why = "build output (can be rebuilt)" }
@@ -424,12 +429,10 @@ public enum Scores {
 
     // MARK: indexes
 
-    /// Covering indexes for ScoreContext and the ranking commands. Idempotent and cheap after the first run.
-    /// (Columns added by ALTER TABLE sit after the big `record` JSON, so reading them without an index walks overflow pages.)
+    /// Small indexes for ScoreContext and the ranking commands (the grouped passes use `listing`). Idempotent and
+    /// cheap after the first run.
     public static func ensureIndexes(db: Database) {
         try? db.exec("""
-        CREATE INDEX IF NOT EXISTS media_scores ON media(folder, verdict, doc_class, ai_category, mtime, missing, moved_to,
-            priority, keep_p, size_bytes, user_verdict, protected, sensitive, whatsapp, screenshot, camera_original);
         CREATE INDEX IF NOT EXISTS media_place_date ON media(best_date, place) WHERE place IS NOT NULL;
         CREATE INDEX IF NOT EXISTS media_clear ON media(verdict, keep_p, protected, sensitive, missing, moved_to, size_bytes, issues);
         CREATE INDEX IF NOT EXISTS media_keep ON media(keep_p);
@@ -449,18 +452,26 @@ public enum ScoreSQL {
     /// (ID scans, keys, medical), non-photo files (documents, audio, keys) or folder units (a whole Photos library).
     public static let photoExport = "kind IN ('photo','video') AND +sensitive IS NULL AND +unit IS NULL AND \(live)"
     public static let familyReview = "kind='photo' AND sensitive IS NULL AND unit IS NULL AND user_verdict IS NULL AND \(live)"
-    public static let homeReview = "user_verdict IS NULL AND \(live)"
+    /// "To Review": files that need a decision, being the ones with no suggestion, an unsure one or a cleanup one.
+    /// Exact copies have their own page, and a suggested Keep or Document needs nothing from anyone.
+    public static let homeReview = "user_verdict IS NULL AND (verdict IS NULL OR verdict IN ('review','junk')) AND \(live)"
+    /// What "Keep the rest" of a folder keeps: everything in To Review except what is suggested for cleanup.
+    public static let keepRest = "user_verdict IS NULL AND (verdict IS NULL OR verdict='review') AND \(live)"
+    /// Problems worth pointing out: not in a file you chose to keep, nor in one that is gone.
+    public static let openIssue = "missing IS NULL AND moved_to IS NULL AND user_verdict IS NOT 'keep'"
+    /// "Decide Later": looked at, put off, still in place.
+    public static let postponed = "user_verdict='review' AND \(live)"
     /// Kept photos and videos left out of an export because they are private.
     public static let privatePhotoExport = "kind IN ('photo','video') AND +sensitive IS NOT NULL AND +unit IS NULL AND \(live)"
     /// Σ exp(−ln2·age/30) per folder, with the age taken at mid-week of 26 weekly buckets (SQLite may lack exp()).
     public static let heat = """
         SELECT folder, SUM(CASE CAST((? - mtime) / 604800 AS INTEGER) \(
             (0..<26).map { "WHEN \($0) THEN \(String(format: "%.4f", locale: Locale(identifier: "en_US_POSIX"), exp(-M_LN2 * (Double($0) * 7 + 3.5) / 30)))" }.joined(separator: " "))
-            ELSE 0 END) x FROM media
+            ELSE 0 END) x FROM listing
         WHERE mtime > ? AND folder IS NOT NULL GROUP BY folder
         """
     public static let groups = """
-        SELECT folder, COALESCE(verdict, '') v, COALESCE(doc_class, ai_category, '') k, COUNT(*) n FROM media
+        SELECT folder, COALESCE(verdict, '') v, COALESCE(doc_class, ai_category, '') k, COUNT(*) n FROM listing
         WHERE \(live) GROUP BY folder, v, k
         """
     /// Photos of the last 12 months by city (reads records, but only recent ones with a place, via the date index).
@@ -479,7 +490,7 @@ public enum ScoreSQL {
     }
     public static let queue = """
         SELECT folder, COALESCE(verdict, '') v, COALESCE(doc_class, ai_category, '') k, COUNT(*) n,
-               SUM(size_bytes) b, SUM(priority) p, AVG(keep_p) kp FROM media
+               SUM(size_bytes) b, SUM(priority) p, AVG(keep_p) kp FROM listing
         WHERE priority > 0 AND \(live) GROUP BY folder, v, k ORDER BY p DESC LIMIT ?
         """
     public static let queueExamples = """
@@ -488,15 +499,15 @@ public enum ScoreSQL {
         ORDER BY priority DESC LIMIT ?
         """
     public static let safeToClear = """
-        SELECT path, issues, size_bytes FROM media
+        SELECT path, issues, size_bytes FROM listing
         WHERE verdict = 'junk' AND keep_p < ? AND protected IS NULL AND sensitive IS NULL AND \(live)
         """
     public static let expiring = """
-        SELECT path, filename, doc_class, expires, size_bytes, verdict FROM media
+        SELECT path, filename, doc_class, expires, size_bytes, verdict FROM listing
         WHERE expires IS NOT NULL AND expires < ? AND \(live) ORDER BY expires
         """
     public static let bytesByVerdict = """
-        SELECT COALESCE(verdict, 'not yet') v, COUNT(*) n, SUM(size_bytes) b FROM media WHERE \(live) GROUP BY v ORDER BY b DESC
+        SELECT COALESCE(verdict, 'not yet') v, COUNT(*) n, SUM(size_bytes) b FROM listing WHERE \(live) GROUP BY v ORDER BY b DESC
         """
 
     public static var all: [(String, String)] {

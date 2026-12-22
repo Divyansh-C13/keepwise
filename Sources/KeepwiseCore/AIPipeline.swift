@@ -11,6 +11,8 @@ public struct UsageEvent: Sendable {
     /// Claude only: token breakdown and cost, written to the `spend` table.
     public var claude: ClaudeClient.Usage? = nil
     public var usd: Double = 0
+    /// Claude only: which of your keys was used (ClaudeKey.id).
+    public var key: String? = nil
 }
 
 public enum ClaudeSetupError: Error, CustomStringConvertible {
@@ -90,16 +92,20 @@ public final class AIPipeline {
             recs = recs.filter { r in !r.issues.contains { [.empty, .temporary].contains($0.kind) } }
         }
         // Never sent: sensitive files (secrets, other people's data), files gone from disk, files Keepwise moved away.
-        recs = recs.filter(Self.maySend)
+        // The folders you keep away from AI are read from their own table, so a new choice counts at once.
+        let notes = try db.folderNotes()
+        recs = recs.filter { Self.maySend($0) && !notes.aiOff($0.folder) }
         if options.reverse { recs.reverse() }
         if let l = options.limit { recs = Array(recs.prefix(l)) }
         // Re-analysing may replace earlier Gemini results, so keep a copy first.
         if recs.contains(where: { $0.ai != nil }) { _ = try? db.backup(reason: "before-reanalyse") }
         var p = Progress(total: recs.count)
         progress(p)
-        var budget: ClaudeBudget?
+        var budget: ClaudeBudget?, pool: ClaudeKeyPool?
         if config.aiProvider == .claude {
-            guard KeyStore.anthropicKey != nil else { throw ClaudeSetupError.noKey }
+            let keys = config.readyClaudeKeys()
+            guard !keys.isEmpty else { throw ClaudeSetupError.noKey }
+            pool = ClaudeKeyPool(keys: keys, spentToday: (try? db.claudeSpentToday()) ?? [:], share: config.claudeShareKeys)
             budget = ClaudeBudget(limit: config.claudeDailyBudget,
                                   spentToday: (try? db.spendUSD(day: QuotaDay.today, provider: "claude")) ?? 0)
         } else {
@@ -120,8 +126,14 @@ public final class AIPipeline {
                     guard let next = it.next() else { progress(p); return false }
                     r = next
                 }
-                if let budget {
-                    group.addTask { await Self.analyzeClaude(r, options: options, config: cfg, client: claude, budget: budget) }
+                // Told to keep a folder away from AI while this runs: its files are left out from here on.
+                while let now = try? db.folderNotes(), now.aiOff(r.folder) {
+                    p.done += 1; p.skipped += 1
+                    guard let next = it.next() else { progress(p); return false }
+                    r = next
+                }
+                if let budget, let pool {
+                    group.addTask { await Self.analyzeClaude(r, options: options, config: cfg, client: claude, budget: budget, pool: pool) }
                 } else {
                     group.addTask { await Self.analyze(r, options: options, config: cfg, client: client, quota: quota, caps: caps) }
                 }
@@ -160,8 +172,10 @@ public final class AIPipeline {
                                     tokens: u.tokens, error: u.error, exhausted: u.exhausted)
                     if let c = u.claude {
                         try db.addSpend(day: QuotaDay.today, provider: "claude", model: u.model, input: c.input, output: c.output,
-                                        cacheRead: c.cacheRead, cacheWrite: c.cacheWrite, usd: u.usd)
+                                        cacheRead: c.cacheRead, cacheWrite: c.cacheWrite, usd: u.usd, key: u.key)
                         p.usd += u.usd
+                    } else if let key = u.key {
+                        try db.addClaudeError(day: QuotaDay.today, key: key, model: u.model)
                     }
                     p.tokens += u.tokens
                 }
@@ -326,8 +340,8 @@ public final class AIPipeline {
 
     /// One Claude request per file: decision and description together (the image is sent once). Retries rate
     /// limits and overloads; stops the run on a bad key, no credit, an unknown model or the daily budget.
-    static func analyzeClaude(_ input: MediaRecord, options: Options, config: AppConfig, client: ClaudeClient,
-                              budget: ClaudeBudget) async -> (MediaRecord, [UsageEvent], String?) {
+    package static func analyzeClaude(_ input: MediaRecord, options: Options, config: AppConfig, client: ClaudeClient,
+                              budget: ClaudeBudget, pool: ClaudeKeyPool) async -> (MediaRecord, [UsageEvent], String?) {
         var r = input
         var ai = AIResult()
         var usage: [UsageEvent] = []
@@ -343,9 +357,6 @@ public final class AIPipeline {
             ai.errors.append("nothing readable in this file"); ai.verdict = .review
             r.ai = ai; return (r, usage, nil)
         }
-        guard let key = KeyStore.anthropicKey else {
-            r.ai = Self.failure(["decision: \(ClaudeSetupError.noKey)"]); return (r, usage, "\(ClaudeSetupError.noKey)")
-        }
         let model = config.claudeModel
         let ctx = isFile ? Prompts.fileContext(for: r) : Prompts.context(for: r)
         var hints: [String] = []
@@ -356,24 +367,40 @@ public final class AIPipeline {
             }
         }
         let estPerCall = ClaudeModels.cost(model: model, input: 1600, output: options.describe ? 450 : 200, cacheRead: 0, cacheWrite: 0)
-        var attempts = 0
-        attempt: while attempts < 4 {
+        // Waits and retries count against `attempts`; moving on to another key doesn't, but `sends` caps the lot.
+        var attempts = 0, sends = 0
+        attempt: while attempts < 4, sends < 12 {
             if Task.isCancelled { break attempt }
-            attempts += 1
             guard await budget.reserve(estPerCall) else {
                 let m = String(format: "Claude daily budget of $%.2f reached (change it in Settings)", config.claudeDailyBudget)
                 fatal = m; ai.errors.append("decision: \(m)"); break
             }
-            var settled = false
-            do {
-                let res = try await client.analyze(model: model, key: key, effort: config.claudeEffort, jpeg: jpeg, isFile: isFile,
-                                                   context: ctx, describe: options.describe, describeHints: hints.joined(separator: "\n"))
-                let usd = ClaudeModels.cost(model: res.model, input: res.usage.input, output: res.usage.output,
-                                            cacheRead: res.usage.cacheRead, cacheWrite: res.usage.cacheWrite)
+            let lease: ClaudeKeyPool.Lease
+            switch await pool.lease(estimate: estPerCall) {
+            case .use(let l): lease = l
+            case .wait(let seconds):
+                await budget.settle(reserved: estPerCall, actual: 0)
+                attempts += 1
+                if attempts >= 4 { ai.errors.append("decision: Claude is rate limited on every key"); break attempt }
+                do { try await Task.sleep(for: .seconds(min(seconds, 60))) } catch { break attempt }
+                continue attempt
+            case .none(let why):
+                await budget.settle(reserved: estPerCall, actual: 0)
+                fatal = why; ai.errors.append("decision: \(why)"); break attempt
+            }
+            sends += 1
+            /// Money and usage for this request, whatever came of it.
+            func close(_ used: ClaudeClient.Usage?, model used_model: String, error: Bool) async {
+                let usd = used.map { ClaudeModels.cost(model: used_model, $0) } ?? 0
                 await budget.settle(reserved: estPerCall, actual: usd)
-                settled = true
-                usage.append(.init(account: "claude", model: res.model, tokens: res.usage.total, error: false, exhausted: false,
-                                   claude: res.usage, usd: usd))
+                await pool.settle(lease, actual: usd)
+                usage.append(.init(account: "claude", model: used_model, tokens: used?.total ?? 0, error: error, exhausted: false,
+                                   claude: used, usd: usd, key: lease.id))
+            }
+            do {
+                let res = try await client.analyze(model: model, key: lease.secret, effort: config.claudeEffort, jpeg: jpeg, isFile: isFile,
+                                                   context: ctx, describe: options.describe, describeHints: hints.joined(separator: "\n"))
+                await close(res.usage, model: res.model, error: false)
                 let d = parseDecision(GeminiClient.DecisionResponse(["answers": res.answers,
                                                                      "usage": ["total_tokens": res.usage.total]]))
                 if d.keep == nil && d.category == nil { ai.errors.append("decision: unparseable Claude response"); break }
@@ -388,33 +415,42 @@ public final class AIPipeline {
                 }
                 break
             } catch let e as AppConfig.NetworkDisabled {
-                if !settled { await budget.settle(reserved: estPerCall, actual: 0) }
+                await budget.settle(reserved: estPerCall, actual: 0)
+                await pool.settle(lease, actual: 0)
                 r.ai = Self.stopped()
                 return (r, usage, e.description)
+            } catch let e as ClaudeClient.Unusable {
+                await close(e.usage, model: e.model, error: true)
+                attempts += 1
+                if e.retry, attempts < 3 { continue attempt }
+                ai.errors.append("decision: \(e.reason)"); break attempt
             } catch let e as GeminiError {
-                if !settled { await budget.settle(reserved: estPerCall, actual: 0) }
-                usage.append(.init(account: "claude", model: model, tokens: 0, error: true, exhausted: false))
+                await close(nil, model: model, error: true)
                 switch e {
+                case .rateLimited(_, perDay: true, let m), .auth(let m):
+                    // This key is finished for now. Another one may carry on: lease() says so, or explains why not.
+                    await pool.stop(lease.id, reason: m)
+                    continue attempt
                 case .rateLimited(let after, _, _):
-                    if attempts >= 4 { ai.errors.append("decision: \(e)"); break attempt }
-                    do { try await Task.sleep(nanoseconds: UInt64(min(max(after ?? 15, 1), 60) * 1e9)) } catch { break attempt }
+                    await pool.rest(lease.id, seconds: min(after ?? 15, 3600))
                     continue attempt
                 case .overloaded, .transport:
+                    attempts += 1
                     if attempts >= 4 { ai.errors.append("decision: \(e)"); break attempt }
-                    do { try await Task.sleep(nanoseconds: UInt64(Double(attempts) * 4e9)) } catch { break attempt }
+                    do { try await Task.sleep(for: .seconds(attempts * 4)) } catch { break attempt }
                     continue attempt
-                case .auth(let m):
-                    fatal = "Claude: \(m)"; ai.errors.append("decision: Claude: \(m)"); break attempt
                 case .badRequest(let m) where m.contains("not_found_error"):
                     fatal = "Claude model \(model): \(m)"; ai.errors.append("decision: \(m)"); break attempt
                 default:
                     ai.errors.append("decision: \(e)"); break attempt
                 }
             } catch is CancellationError {
-                if !settled { await budget.settle(reserved: estPerCall, actual: 0) }
+                await budget.settle(reserved: estPerCall, actual: 0)
+                await pool.settle(lease, actual: 0)
                 break attempt
             } catch {
-                if !settled { await budget.settle(reserved: estPerCall, actual: 0) }
+                await budget.settle(reserved: estPerCall, actual: 0)
+                await pool.settle(lease, actual: 0)
                 ai.errors.append("decision: \(error)"); break
             }
         }
@@ -449,6 +485,7 @@ public final class AIPipeline {
 
     /// SQL for rows that may go to AI at all.
     public static let sendableSQL = "(sensitive IS NULL OR sensitive=0) AND (missing IS NULL OR missing=0) AND moved_to IS NULL"
+        + " AND json_extract(record, '$.aiOff') IS NULL"
         + " AND (unit IS NULL OR unit='package') AND sha256 NOT LIKE 'cloud:%'"
         + " AND (kind != 'text' OR lower(json_extract(record, '$.ext')) IN (" + SecretScan.proseTextExts.sorted().map { "'\($0)'" }.joined(separator: ",") + "))"
 
@@ -460,7 +497,7 @@ public final class AIPipeline {
         return "\(base) AND analyzed_at IS NULL AND exact_dup_of IS NULL AND (issues IS NULL OR ((','||issues||',') NOT LIKE '%,empty,%' AND (','||issues||',') NOT LIKE '%,temporary,%'))"
     }
 
-    /// Never sent: sensitive files, files gone or moved, folder units (except document packages), online-only
+    /// Never sent: sensitive files, folders you keep away from AI, files gone or moved, folder units (except document packages), online-only
     /// placeholders (reading them would download them) and password-locked PDFs.
     public static func eligibleForCheck(_ r: MediaRecord, recheck: Bool) -> Bool {
         maySend(r) && r.kind.aiReadable && (recheck || (r.ai == nil && r.exactDuplicateOf == nil
@@ -468,7 +505,7 @@ public final class AIPipeline {
     }
 
     static func maySend(_ r: MediaRecord) -> Bool {
-        r.sensitive != true && r.missing != true && r.movedTo == nil && (r.unit == nil || r.unit == "package")
+        r.sensitive != true && r.aiOff != true && r.missing != true && r.movedTo == nil && (r.unit == nil || r.unit == "package")
             && !r.sha256.hasPrefix("cloud:") && r.content?.locked != true
             && (r.kind != .text || SecretScan.proseTextExts.contains(r.ext))   // code, config, logs, data: sorted on this Mac
             && SecretScan.reason(for: r) == nil                                  // today's privacy rules, even for old rows

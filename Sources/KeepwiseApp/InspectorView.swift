@@ -11,7 +11,7 @@ struct InspectorView: View {
         let _ = store.revision
         Group {
             if let r = store.selectedRecord {
-                RecordDetail(record: r)
+                RecordDetail(record: r).opensFromTitle()
                     // Key strictly by file path so changing a verdict never resets video/audio playback or scroll position.
                     .id(r.path)
             } else if store.selection.count > 1 {
@@ -111,8 +111,11 @@ struct RecordDetail: View {
                         Button("Compare Similar Shots…") { store.comparison = ComparisonRequest(paths: [record.path], group: group) }
                     }
                     verdictBlock
-                    if let by = record.protectedBy, !by.isEmpty { protectionBanner(by) }
-                    if let s = record.scores {
+                    FolderNoteBanner(record: record)
+                    // The folder's own reason is in the banner above.
+                    let by = (record.protectedBy ?? []).filter { !["#project", "#samples", "#papers"].contains($0) || record.folderPurpose == nil }
+                    if !by.isEmpty { protectionBanner(by) }
+                    if record.userVerdict == nil, record.effectiveVerdict != nil, let s = record.scores {
                         DisclosureGroup("Why this suggestion?") { WhyBlock(scores: s) }
                     }
                     paperwork
@@ -183,7 +186,7 @@ struct RecordDetail: View {
                     Text("Not at its path any more").font(Theme.caption(14)).foregroundStyle(.secondary)
                 }
             } else if record.kind == .video || record.kind == .audio {
-                PlayerView(url: URL(fileURLWithPath: record.path))
+                MediaPane(url: URL(fileURLWithPath: record.path))
             } else if isPDF {
                 PDFPreviewView(url: URL(fileURLWithPath: record.path))
             } else if let preview {
@@ -199,7 +202,7 @@ struct RecordDetail: View {
                 VStack(spacing: 8) {
                     Image(systemName: record.kind.symbol).font(.system(size: Theme.sz(34), weight: .light)).foregroundStyle(.secondary)
                     Text("Preview unavailable").font(Theme.caption(14)).foregroundStyle(.secondary)
-                    if let firstErr = record.errors.first {
+                    if let firstErr = record.plainErrors.first {
                         Text(firstErr).font(.system(size: Theme.sz(11))).foregroundStyle(.tertiary).multilineTextAlignment(.center).lineLimit(2).padding(.horizontal, 16)
                     }
                     Button("Open in Default App") { NSWorkspace.shared.open(URL(fileURLWithPath: record.path)) }
@@ -247,32 +250,32 @@ struct RecordDetail: View {
 
     private var verdictBlock: some View {
         VStack(alignment: .leading, spacing: 8) {
-            FlowLayout(spacing: 8) {
-                if let v = record.effectiveVerdict { VerdictPill(verdict: v) }
-                Text(record.reviewSource)
-                    .font(.system(size: Theme.sz(12), weight: .medium))
-                    .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                // The lit button below says which one it is; a copy has no button of its own.
+                if record.effectiveVerdict == .duplicate { VerdictPill(verdict: .duplicate) }
+                Text(record.userVerdict == nil && record.effectiveVerdict == .review ? "Needs a look from you" : record.reviewSource).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                if record.userVerdict != nil {
+                    Button("Clear") { store.setVerdict(nil, for: [record.path]) }.buttonStyle(.link)
+                        .help("Take back your choice")
+                }
             }
-            VerdictControl(current: record.effectiveVerdict) { v in
+            .font(.system(size: Theme.sz(12), weight: .medium))
+            // "Needs a look" is a question, not a suggestion to put it off, so no button is lit for it.
+            VerdictControl(current: record.effectiveVerdict == .review ? record.userVerdict : record.effectiveVerdict) { v in
                 store.setVerdict(v == record.userVerdict ? nil : v, for: [record.path])
             }
             Group {
                 if let dup = record.exactDuplicateOf, record.userVerdict == nil {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Possible copy. Keepwise verifies the original before moving this file.")
+                        Text("Identical to another file. The original is checked again before this one is moved.")
                         Button { store.selection = [dup] } label: {
-                            Text("Show original: \((dup as NSString).lastPathComponent)").lineLimit(1).truncationMode(.middle)
+                            Text("Show the original in “\(((dup as NSString).deletingLastPathComponent as NSString).lastPathComponent)”").lineLimit(1).truncationMode(.middle)
                         }
                         .buttonStyle(.link).help(dup)
                     }
                 } else if let u = record.userVerdict {
-                    FlowLayout(spacing: 6) {
-                        Text("You marked this \(u.displayName.lowercased()).")
-                        if let aiVerdict = record.ai?.verdict, aiVerdict != u {
-                            Text("AI suggested \(aiVerdict.displayName.lowercased()).").foregroundStyle(.tertiary)
-                        }
-                        Button("Undo") { store.setVerdict(nil, for: [record.path]) }.buttonStyle(.link)
-                    }
+                    if let aiVerdict = record.ai?.verdict, aiVerdict != u { Text("AI suggested \(aiVerdict.suggestionName).") }
                 } else if let why = record.verdictExplanation {
                     Text(why)
                 }
@@ -297,10 +300,9 @@ struct RecordDetail: View {
             banner("lock.shield.fill", Theme.brick, "Private — never sent to AI",
                    "Looks like secrets or other people's personal data. Keepwise never marks it for cleanup automatically.")
         }
-        if let firstErr = record.errors.first {
+        if !record.plainErrors.isEmpty, !record.unplayableHere {
             banner("exclamationmark.triangle.fill", Theme.marigold, "Couldn't read everything in this file",
-                   record.errors.prefix(3).joined(separator: "\n") + (record.errors.count > 3 ? "\n…" : ""))
-                .accessibilityLabel("File read issue: \(firstErr)")
+                   record.plainErrors.prefix(3).joined(separator: "\n"))
         }
     }
 
@@ -319,7 +321,9 @@ struct RecordDetail: View {
     }
 
     @ViewBuilder private var paperwork: some View {
-        if let e = record.expires {
+        // Left out when the reason under the choice buttons already gives this date.
+        if let e = record.ticketDay ?? record.expires,
+           record.userVerdict != nil || record.verdictExplanation?.contains(e.formatted(.dateTime.day().month(.abbreviated).year())) != true {
             let past = e < Date()
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: past ? "calendar.badge.exclamationmark" : "calendar.badge.clock")
@@ -334,7 +338,7 @@ struct RecordDetail: View {
         let day = e.formatted(.dateTime.day().month(.abbreviated).year())
         let rel = e.formatted(.relative(presentation: .named))
         switch record.docClass {
-        case "ticket", "boarding_pass": return past ? "Ticket for \(day) — trip is over" : "Ticket for \(day) — \(rel)"
+        case "ticket": return past ? "The trip was on \(day)" : "The trip is on \(day) (\(rel))"
         case "offer": return past ? "Offer ended \(day)" : "Offer ends \(day) (\(rel))"
         default: return past ? "Stopped being useful \(rel) (\(day))" : "Useful until \(day) (\(rel))"
         }
@@ -383,7 +387,7 @@ struct RecordDetail: View {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(i.kind.title).font(.system(size: Theme.sz(12.5), weight: .medium))
                                 if i.kind == .duplicate, let o = record.exactDuplicateOf {
-                                    Button("Same file as \((o as NSString).lastPathComponent)") { store.selection = [o] }
+                                    Button("Same file as \((o as NSString).lastPathComponent) in “\(((o as NSString).deletingLastPathComponent as NSString).lastPathComponent)”") { store.selection = [o] }
                                         .buttonStyle(.link).font(.system(size: Theme.sz(11.5)))
                                 } else {
                                     Text(i.detail).font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
@@ -464,11 +468,12 @@ struct RecordDetail: View {
 
     private var notAnalysed: some View {
         FlowLayout(spacing: 10) {
-            Text(record.kind.aiReadable ? "The AI hasn't looked at this one yet." : "Judged on this Mac — the AI doesn't read this kind of file.")
+            Text(record.kind.aiReadable ? "The AI hasn't looked at this one yet." : "Judged on this Mac. The AI doesn't read this kind of file.")
                 .font(.system(size: Theme.sz(12.5))).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if record.kind.aiReadable {
                 Button("Check with AI") { jobs.analyze(store: store, paths: [record.path]) }
+                    .scaledButton()
                     .disabled(jobs.running || offline || record.missing == true)
             }
         }
@@ -557,7 +562,7 @@ struct RecordDetail: View {
                     .frame(height: 160).clipShape(RoundedRectangle(cornerRadius: 8))
                     FlowLayout(spacing: 8) {
                         Text(String(format: "%.5f, %.5f", g.latitude, g.longitude)).font(Theme.data).textSelection(.enabled)
-                        Text("from \(g.source == "takeout" ? "Google Photos" : g.source.uppercased())").font(.system(size: Theme.sz(11))).foregroundStyle(.tertiary)
+                        Text(g.source == "takeout" ? "from Google Photos" : "saved by the camera").font(.system(size: Theme.sz(11))).foregroundStyle(.tertiary)
                         Button("Open in Maps") {
                             NSWorkspace.shared.open(URL(string: "http://maps.apple.com/?ll=\(g.latitude),\(g.longitude)&q=Photo")!)
                         }.buttonStyle(.link).font(.system(size: Theme.sz(12)))
@@ -584,7 +589,7 @@ struct RecordDetail: View {
                     kv("Faces", record.vision.faceCount > 0 ? "\(record.vision.faceCount)" : nil)
                     kv("Apple sees", record.vision.labels.prefix(5).map { $0.label.replacingOccurrences(of: "_", with: " ") }.joined(separator: ", ").nilIfEmpty)
                     kv("Date from", record.bestDateSource.map { ["exif": "Camera", "takeout": "Google Photos", "quicktime": "Video metadata",
-                                                                  "filename": "File name", "file": "File date"][$0] ?? $0 })
+                                                                  "filename": "File name", "file": "File date", "document": "The document", "folder": "Its newest file"][$0] ?? $0 })
                 }
                 if !record.vision.text.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
@@ -601,12 +606,13 @@ struct RecordDetail: View {
                 let unavailable = offline || record.missing == true
                 FlowLayout(spacing: 8) {
                     Button("Open") { NSWorkspace.shared.open(URL(fileURLWithPath: record.path)) }.disabled(unavailable)
-                    Button("Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: record.path)]) }.disabled(unavailable)
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: record.path)]) }.disabled(unavailable)
                     SafeShareButton(paths: [record.path]).disabled(unavailable)
-                    if record.kind.aiReadable && !store.config.localOnly && !simple {
+                    if record.ai != nil, record.kind.aiReadable && !store.config.localOnly && !simple {
                         Button("Check again") { jobs.analyze(store: store, paths: [record.path]) }.disabled(jobs.running || unavailable)
                     }
                 }
+                .scaledButton()
             }
         }
     }
@@ -759,7 +765,7 @@ struct FaceChip: View {
                                                style: StrokeStyle(lineWidth: 2, dash: isSuggestion ? [3, 2] : [])))
                 if prot {
                     Image(systemName: "lock.fill").font(.system(size: Theme.sz(8), weight: .bold)).foregroundStyle(.white)
-                        .frame(width: Theme.sz(16), height: Theme.sz(16)).background(Theme.indigo, in: Circle())
+                        .frame(width: Theme.sz(16), height: Theme.sz(16)).solidBackground(Theme.indigo, in: Circle())
                 }
             }
             if let named, isSuggestion {
@@ -860,11 +866,11 @@ struct TagsSection: View {
                     .font(.system(size: Theme.sz(11.5), weight: .medium))
                     .foregroundStyle(prot ? .white : .primary)
                     .padding(.horizontal, 8).padding(.vertical, 4)
-                    .background(prot ? AnyShapeStyle(Theme.indigo) : AnyShapeStyle(Color.primary.opacity(0.07)), in: Capsule())
+                    .background(prot ? AnyShapeStyle(Theme.indigoFill) : AnyShapeStyle(Color.primary.opacity(0.07)), in: Capsule())
                 }
                 ForEach(quick, id: \.self) { t in
                     Button { store.setTag(t, on: true, for: [record.path]) } label: { Label(t, systemImage: "plus") }
-                        .buttonStyle(.bordered).controlSize(.small)
+                        .scaledButton(11.5).controlSize(.small)
                         .help("Tag #\(t). Protected tags stop Keepwise marking it for cleanup or moving it without asking.")
                 }
             }
@@ -889,7 +895,7 @@ struct VerdictControl: View {
     let current: Verdict?
     let set: (Verdict) -> Void
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: Theme.sz(74)), spacing: 6)], spacing: 6) {
+        EvenRows(spacing: 6) {
             ForEach([Verdict.keep, .review, .junk, .document], id: \.self) { v in
                 let on = current == v
                 Button { withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { set(v) } } label: {
@@ -897,7 +903,7 @@ struct VerdictControl: View {
                         Image(systemName: v.symbol).font(.system(size: Theme.sz(13), weight: .semibold))
                         Text(v.displayName).font(.system(size: Theme.sz(11.5), weight: .medium)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     }
-                    .frame(maxWidth: .infinity).padding(.vertical, 8)
+                    .padding(.horizontal, 4).frame(maxWidth: .infinity).padding(.vertical, 8)
                     .foregroundStyle(on ? Color.white : v.color)
                     .background(on ? AnyShapeStyle(v.buttonFill) : AnyShapeStyle(v.color.opacity(0.12)), in: RoundedRectangle(cornerRadius: 8))
                     .contentShape(Rectangle())
@@ -954,12 +960,60 @@ struct ProbBar: View {
     }
 }
 
+private extension MediaRecord {
+    /// What went wrong while reading the file, in words that help.
+    var plainErrors: [String] {
+        var out: [String] = []
+        for e in errors {
+            let text = if e.hasPrefix("could not decode image") { "The picture can't be opened. It may be damaged." }
+                else if e.hasPrefix("could not read a video frame") { "The video can't be opened. It may be damaged." }
+                else if e.hasPrefix("could not read audio") { "The recording can't be played. It may be damaged." }
+                else if e.hasPrefix("unreadable:") { "macOS didn't let Keepwise read it:" + e.dropFirst("unreadable:".count) }
+                else if e.hasPrefix("vision:") { "Some of the checks on this Mac didn't finish." }
+                else { e.prefix(1).uppercased() + e.dropFirst() }
+            if !out.contains(text) { out.append(text) }
+        }
+        return out
+    }
+}
+
+/// A video or recording with its controls, or a plain explanation when macOS has no way to play it (MKV, WMV, some AVI).
+struct MediaPane: View {
+    let url: URL
+    @State private var playable = true
+
+    var body: some View {
+        Group {
+            if playable {
+                PlayerView(url: url)
+            } else {
+                VStack(spacing: 10) {
+                    Image(systemName: "play.slash").font(.system(size: Theme.sz(34), weight: .light)).foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    Text("macOS can’t play this \(url.pathExtension.uppercased()) file").font(Theme.caption(15))
+                    Text("Another app, such as VLC or IINA, may be able to.")
+                        .font(.system(size: Theme.sz(12))).foregroundStyle(.secondary)
+                    Button("Open in Another App") { NSWorkspace.shared.open(url) }.scaledButton()
+                }
+                .multilineTextAlignment(.center).padding(16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .task(id: url) {
+            playable = true
+            // Only a clear "no" counts: a slow or sleeping drive keeps the player.
+            if let answer = try? await AVURLAsset(url: url).load(.isPlayable) { playable = answer }
+            else if ["mkv", "wmv", "flv", "webm", "ogv", "ogg"].contains(url.pathExtension.lowercased()) { playable = false }
+        }
+    }
+}
+
 /// AVKit's player view (inline controls). Wrapping AVPlayerView directly is more reliable than SwiftUI's VideoPlayer
 /// in a SwiftPM-built app, and stops playback when the selection changes.
 struct PlayerView: NSViewRepresentable {
     let url: URL
     func makeNSView(context: Context) -> AVPlayerView {
-        let v = AVPlayerView()
+        let v = KeepwisePlayerView()
         v.controlsStyle = .inline
         v.videoGravity = .resizeAspect
         v.showsFullScreenToggleButton = true
@@ -970,6 +1024,30 @@ struct PlayerView: NSViewRepresentable {
         if (v.player?.currentItem?.asset as? AVURLAsset)?.url != url { v.player?.pause(); v.player = AVPlayer(url: url) }
     }
     static func dismantleNSView(_ v: AVPlayerView, coordinator: ()) { v.player?.pause(); v.player = nil }
+}
+
+/// AVKit gives the keyboard to its own controls, where J, K and L rewind, pause and play. Those letters are Keep and
+/// Mark for Cleanup here, so letters and arrows go to Keepwise; Space still plays and pauses.
+private final class KeepwisePlayerView: AVPlayerView {
+    private var monitor: Any?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+        guard window != nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            MainActor.assumeIsolated { self?.letGo(before: event) }
+            return event
+        }
+    }
+
+    private func letGo(before event: NSEvent) {
+        guard let window, event.window === window, event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
+              let key = event.charactersIgnoringModifiers?.unicodeScalars.first,
+              CharacterSet.letters.contains(key) || (0xF700...0xF703).contains(key.value),   // the four arrow keys
+              let focused = window.firstResponder as? NSView, focused.isDescendant(of: self) else { return }
+        window.makeFirstResponder(nil)
+    }
 }
 
 /// Interactive single-page PDF viewer with Prev/Next page buttons for multi-page documents.

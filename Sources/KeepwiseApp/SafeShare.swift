@@ -43,31 +43,31 @@ struct SharePreview: View {
         var offlineOrMissingCount = 0
         var failedCount = 0
 
-        var total: Int {
-            privateCount + folderCount + videoCount + otherCount + offlineOrMissingCount + failedCount
-        }
-
         var breakdown: String {
             var parts: [String] = []
             if privateCount > 0 { parts.append("\(privateCount.formatted()) private") }
-            if folderCount > 0 { parts.append("\(folderCount.formatted()) \(folderCount == 1 ? "folder" : "folders")") }
-            if videoCount > 0 { parts.append("\(videoCount.formatted()) \(videoCount == 1 ? "video" : "videos")") }
-            if otherCount > 0 { parts.append("\(otherCount.formatted()) other \(otherCount == 1 ? "file" : "files")") }
-            if offlineOrMissingCount > 0 { parts.append("\(offlineOrMissingCount.formatted()) offline/missing") }
+            if folderCount > 0 { parts.append("\(folderCount.formatted()) \(folderCount == 1 ? "whole folder" : "whole folders")") }
+            if offlineOrMissingCount > 0 { parts.append("\(offlineOrMissingCount.formatted()) on a drive that isn’t connected, or missing") }
             if failedCount > 0 { parts.append("\(failedCount.formatted()) couldn’t convert") }
             return parts.joined(separator: " · ")
         }
     }
 
+    private var needsOriginal: Int { excluded.videoCount + excluded.otherCount }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Review before sharing").font(Theme.caption(21, weight: .bold))
+            Text(paths.count == 1 ? "Share this file" : "Share \(paths.count.fileCountText)").font(Theme.caption(21, weight: .bold))
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Toggle("Share original files with their metadata", isOn: $originals)
+                    Picker("What to share", selection: $originals) {
+                        Text("Photos without location").tag(false)
+                        Text("Original files").tag(true)
+                    }
+                    .pickerStyle(.segmented).labelsHidden()
                     Text(originals
-                         ? "Originals may include locations, names and dates. Items marked private and whole folders stay excluded."
-                         : "Creates new JPEGs up to 4096 pixels without location tags. Only the first frame is used. Videos, other files and items marked private are excluded. Check what’s visible in each image.")
+                         ? "The files exactly as they are. Photos can include where and when they were taken."
+                         : "Makes a copy of each photo without its location, camera or date. What the picture itself shows stays, so check it first.")
                         .font(.system(size: Theme.sz(12.5)))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -77,10 +77,20 @@ struct SharePreview: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("\(readyItems.count.formatted()) ready to share · \(excluded.total.formatted()) left out")
+                            Text(readyItems.isEmpty ? "Nothing to share this way" : "\(readyItems.count.fileCountText) ready to share")
                                 .font(.system(size: Theme.sz(14), weight: .semibold))
                                 .monospacedDigit()
                                 .fixedSize(horizontal: false, vertical: true)
+                            if needsOriginal > 0 {
+                                Text(readyItems.isEmpty ? "Videos and documents can only be shared as the original file."
+                                                        : "\(needsOriginal.fileCountText) left out: videos and documents can only be shared as the original file.")
+                                    .font(.system(size: Theme.sz(12.5))).foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                if readyItems.isEmpty {
+                                    Button(needsOriginal == 1 ? "Share the Original File" : "Share the Original Files") { originals = true }.scaledButton()
+                                        .padding(.top, 4)
+                                }
+                            }
                             if !excluded.breakdown.isEmpty {
                                 Text("Left out: \(excluded.breakdown)")
                                     .font(.system(size: Theme.sz(12)))
@@ -223,13 +233,13 @@ struct SharePreview: View {
     }
 
     private var doneButton: some View {
-        Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+        Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
     }
 
     @ViewBuilder private var shareButton: some View {
         if !readyItems.isEmpty && !preparing {
             ShareLink(items: readyItems.map(\.url)) { Label("Choose How to Share…", systemImage: "square.and.arrow.up") }
-                .buttonStyle(.borderedProminent)
+                .mainButton()
         }
     }
 

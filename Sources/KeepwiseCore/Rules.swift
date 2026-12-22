@@ -19,7 +19,7 @@ public enum IssueKind: String, Codable, Sendable, CaseIterable {
         case .meme: "Meme or greeting"
         case .accidental: "Accidental shot"
         case .duplicate: "Exact copy"
-        case .similar: "Weaker similar shot"
+        case .similar: "Not the best shot"
         case .largeVideo: "Large video"
         case .strangers: "Only people you don't know"
         case .empty: "Empty file"
@@ -55,6 +55,12 @@ public enum QualityRules {
 }
 
 extension MediaRecord {
+    /// A video in a format macOS has no player for. Nothing is wrong with the file, and reading it again won't help.
+    public var unplayableHere: Bool {
+        kind == .video && ["mkv", "webm", "wmv", "asf", "flv", "f4v", "ogv", "rm", "rmvb", "divx"].contains(ext.lowercased())
+            && errors.contains { $0.hasPrefix("could not read a video frame") }
+    }
+
     /// A blank record with just these people, to ask "would a photo of them be protected?".
     public static func probe(people: [String]) -> MediaRecord {
         var r = MediaRecord(path: "", filename: "", folder: "", kind: .photo, ext: "", sha256: "", sizeBytes: 0)
@@ -147,6 +153,8 @@ extension MediaRecord {
         if kind == .video, sizeBytes >= QualityRules.largeVideoBytes {
             out.append(Issue(kind: .largeVideo, detail: ByteCountFormatter.string(fromByteCount: sizeBytes, countStyle: .file)))
         }
+        // A soft, small or near-identical picture is no fault in a project or among samples.
+        if folderPurpose?.keepsEverything == true { out.removeAll { !FolderPurpose.spaceIssues.contains($0.kind) } }
         return out
     }
 }
@@ -181,6 +189,7 @@ public enum Rules {
             }
         }
         if r.unit == "photoslibrary" { out.append("#photo-library") }
+        if let tag = r.folderPurpose?.protectionTag { out.append(tag) }
         var seen = Set<String>()
         return out.filter { seen.insert($0.lowercased()).inserted }
     }
@@ -237,6 +246,10 @@ public enum Rules {
     /// Verdicts that don't need Gemini: folder units, secrets, online-only files, empty/temporary/system files,
     /// recognised paperwork and locked PDFs. Nil when the file needs a closer look (AI or the kind's default rules).
     public static func onDevice(_ r: MediaRecord, now: Date = Date()) -> (Verdict, [String])? {
+        // You said what this folder is for: that beats anything a single file looks like.
+        if let p = r.folderPurpose, p.keepsEverything, r.sensitive != true {
+            return (p == .papers ? .document : .keep, ["in a folder you marked “\(p.title)”"])
+        }
         // Proven "not needed" signatures (tool folders, installers, restored Mac apps, old server session files).
         if let hit = ScanRules.check(r), r.sensitive != true || hit.allowPrivate {
             if let k = r.ai?.decision?.keep, k >= 0.5 {
@@ -278,6 +291,9 @@ public enum Rules {
         if r.errors.contains(where: { $0.hasPrefix("unreadable:") }) {
             return (.review, ["couldn't be read (permissions or a disk error) — will retry on the next scan"])
         }
+        if r.ai == nil, r.unplayableHere {
+            return (.review, ["macOS can't play \(r.ext.uppercased()) videos; open it in another app to decide"])
+        }
         if r.kind.isVisualMedia, r.ai == nil,
            r.errors.contains(where: { $0.hasPrefix("could not decode image") || $0.hasPrefix("could not read a video frame") }) {
             return (.review, ["can't be opened — damaged, or a format macOS can't read"])
@@ -289,7 +305,19 @@ public enum Rules {
         if r.kind == .audio, r.errors.contains(where: { $0.hasPrefix("could not read audio") }) {
             return (.review, ["audio file that won't play (damaged or not really audio)"])
         }
+        if r.folderPurpose == .downloads, nothingSpecial(r) {
+            return (.junk, ["in a folder you marked “\(FolderPurpose.downloads.title)”"])
+        }
         return nil
+    }
+
+    /// A picture or video with no people in it, not from your camera, not of a paper, and not one the AI liked.
+    /// Documents and everything else in such a folder are judged as usual.
+    static func nothingSpecial(_ r: MediaRecord) -> Bool {
+        guard r.kind.isVisualMedia, r.vision.faceCount == 0, r.people.isEmpty, r.heuristics?.cameraOriginal != true,
+              r.heuristics?.documentLikely != true else { return false }
+        guard let d = r.ai?.decision else { return true }
+        return (d.keep ?? 0) < 0.5 && (d.importantDocument ?? 0) < 0.4 && (d.peoplePresent ?? 0) < 0.5 && d.category != "document_paper"
     }
 
     static func paperwork(_ r: MediaRecord, _ c: String, now: Date) -> (Verdict, [String]) {
@@ -302,7 +330,7 @@ public enum Rules {
                 return (.document, ["\(label) for \(day(bd)) — upcoming"] + title)
             }
             guard let exp = r.expires else { return (.document, ["\(label) — date unknown"] + title) }
-            let key = Calendar.current.date(byAdding: c == "ticket" ? DateComponents(month: -6) : DateComponents(day: -30), to: exp) ?? exp
+            let key = c == "ticket" ? r.ticketDay ?? exp : Calendar.current.date(byAdding: .day, value: -30, to: exp) ?? exp
             if exp < now {
                 // A screenshot/photo with people in it is never junked for its text.
                 if r.kind == .photo, r.vision.faceCount > 0 { return (.review, ["\(label) for \(day(key)) is over, but people are in it"]) }
@@ -432,6 +460,8 @@ public enum Rules {
         let idx = PeopleIndex.load(db)
         var scoreContext = ScoreContext.load(db: db)
         try refreshWhatsAppBackups(db: db)
+        let notes = try db.folderNotes()
+        var noted: [String: (use: String?, about: String?, aiOff: Bool?)] = [:]   // per folder: files share the answer
         if let paths { recs = try paths.compactMap { try db.record(path: $0) } } else { recs = try db.allRecords() }
         // Mirrored columns, to notice when only the rules (not the record) changed.
         // Only load the targeted paths when `paths` is scoped, avoiding a full-table scan on single-file edits.
@@ -452,6 +482,8 @@ public enum Rules {
         /// Protection, verdicts and scores applied to a record (scores read effectiveVerdict and protectedBy, so they go last).
         func judged(_ r: MediaRecord) -> MediaRecord {
             var rec = r
+            if let n = noted[r.folder] { (rec.folderUse, rec.folderAbout, rec.aiOff) = (n.use, n.about, n.aiOff) }
+            else { notes.apply(to: &rec); noted[r.folder] = (rec.folderUse, rec.folderAbout, rec.aiOff) }
             let prot = protection(rec, config.protection, people: idx)
             rec.protectedBy = prot.isEmpty ? nil : prot
             if rec.ai?.decision != nil {
@@ -474,9 +506,10 @@ public enum Rules {
         for r in recs {
             let next = judged(r)
             if next.effectiveVerdict != r.effectiveVerdict || next.protectedBy != r.protectedBy { touchedFolders.insert(r.folder) }
-            let issues = r.issues.map(\.kind.rawValue).joined(separator: ","), people = r.people.joined(separator: ", ")
+            let issues = next.issues.map(\.kind.rawValue).joined(separator: ","), people = r.people.joined(separator: ", ")
             let columnsCurrent = stored[r.path].map { ($0.0 ?? "") == issues && ($0.1 ?? "") == people } ?? true
-            let same = columnsCurrent && next.protectedBy == r.protectedBy
+            let same = columnsCurrent && next.folderUse == r.folderUse && next.folderAbout == r.folderAbout && next.aiOff == r.aiOff
+                && next.protectedBy == r.protectedBy
                 && next.ai?.verdict == r.ai?.verdict && next.ai?.verdictReasons == r.ai?.verdictReasons
                 && next.autoVerdict == r.autoVerdict && next.autoReasons == r.autoReasons
                 && !Scores.materiallyDifferent(next.scores, r.scores)

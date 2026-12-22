@@ -32,8 +32,11 @@ private struct ShortcutGuide: View {
         return [
             ("Library", [
                 ("Add folder", "⌘ O"),
-                ("Check unchecked files with AI", "⇧ ⌘ R"),
-                ("Export list as CSV", "⌘ E"),
+                ("Check for new files", "⌘ R"),
+                ("Check with AI", "⇧ ⌘ R"),
+                ("Home, All Files, To Review…", "⌘ 1 to ⌘ 8"),
+                ("Search", "⌘ F"),
+                ("Export list as a spreadsheet", "⌘ E"),
                 ("Show or hide details panel", "⌥ ⌘ I"),
                 ("Bigger / smaller text", "⌘ + / ⌘ −"),
                 ("Standard text size", "⌘ 0"),
@@ -52,6 +55,7 @@ private struct ShortcutGuide: View {
             ("Review", [
                 simple ? ("Keep / Skip / Mark for Cleanup", "K / S / J") : ("Keep / Decide Later / Mark for Cleanup / Document", "K / R / J / D"),
                 ("Previous / Skip", "← / →"),
+                ("Compare similar shots", "C"),
                 ("Open in default app", "O"),
                 ("Undo last decision", "⌘ Z"),
                 ("Finish review", "Esc")
@@ -181,28 +185,29 @@ private struct ShortcutHost: ViewModifier {
                 if inReview { ShortcutHostState.activeSheetHostCount += 1 }
                 guard monitor == nil else { return }
                 monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-                    MainActor.assumeIsolated {
+                    let handled = MainActor.assumeIsolated { () -> Bool in
                         guard event.characters == "?", event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
                               let window = event.window, window.isKeyWindow,
                               !(window.firstResponder is NSTextView),
-                              !showing else { return event }
+                              !showing else { return false }
                         if inReview {
-                            guard window.sheetParent != nil else { return event }
+                            guard window.sheetParent != nil else { return false }
                             showing = true
-                            return nil
+                            return true
                         } else {
-                            guard ShortcutHostState.activeSheetHostCount == 0 else { return event }
+                            guard ShortcutHostState.activeSheetHostCount == 0 else { return false }
                             if window == NSApp.mainWindow && window.sheetParent == nil {
                                 showing = true
-                                return nil
+                                return true
                             }
                             if window.sheetParent != nil {
                                 ShortcutGuidePanel.shared.toggle()
-                                return nil
+                                return true
                             }
-                            return event
+                            return false
                         }
                     }
+                    return handled ? nil : event
                 }
             }
             .onDisappear {

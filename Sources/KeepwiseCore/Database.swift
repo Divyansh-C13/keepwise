@@ -85,7 +85,9 @@ public final class Database {
             }
         }
         sqlite3_busy_timeout(db, 15_000)
-        try exec("PRAGMA query_only=ON; PRAGMA temp_store=MEMORY;")
+        try exec("PRAGMA temp_store=MEMORY;")
+        try? setListing()   // a temporary view, nothing is written; not possible in a library too old to have the columns
+        try exec("PRAGMA query_only=ON;")
     }
 
     /// `cache: false` opens another library (a backup, for importing people) without creating a cache next to it.
@@ -160,7 +162,6 @@ public final class Database {
         );
         CREATE INDEX IF NOT EXISTS media_sha ON media(sha256);
         CREATE INDEX IF NOT EXISTS media_date ON media(best_date);
-        CREATE INDEX IF NOT EXISTS media_folder ON media(folder);
         CREATE TABLE IF NOT EXISTS geocache(key TEXT PRIMARY KEY, place TEXT NOT NULL, fetched_at TEXT);
         CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
         CREATE TABLE IF NOT EXISTS folder_reviews(
@@ -173,6 +174,13 @@ public final class Database {
             output_tokens INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0,
             cache_write INTEGER NOT NULL DEFAULT 0, usd REAL NOT NULL DEFAULT 0,
             PRIMARY KEY(day, provider, model));
+        -- The same Claude use as `spend`, split by which of your keys paid for it.
+        CREATE TABLE IF NOT EXISTS claude_usage(
+            day TEXT NOT NULL, key_id TEXT NOT NULL, model TEXT NOT NULL,
+            requests INTEGER NOT NULL DEFAULT 0, errors INTEGER NOT NULL DEFAULT 0, input_tokens INTEGER NOT NULL DEFAULT 0,
+            output_tokens INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0,
+            cache_write INTEGER NOT NULL DEFAULT 0, usd REAL NOT NULL DEFAULT 0,
+            PRIMARY KEY(day, key_id, model));
         CREATE TABLE IF NOT EXISTS quota(
             day TEXT NOT NULL, account TEXT NOT NULL, model TEXT NOT NULL,
             requests INTEGER NOT NULL DEFAULT 0, tokens INTEGER NOT NULL DEFAULT 0,
@@ -228,10 +236,6 @@ public final class Database {
         CREATE INDEX IF NOT EXISTS media_analyzed ON media(analyzed_at);
         CREATE INDEX IF NOT EXISTS media_priority ON media(priority);
         CREATE INDEX IF NOT EXISTS media_size ON media(size_bytes);
-        -- Covering index for the app's sidebar/overview counts (one pass instead of a scan over multi-KB rows).
-        CREATE INDEX IF NOT EXISTS app_facets ON media(verdict, size_bytes, exact_dup_of, analyzed_at, moved_to, missing,
-            protected, sensitive, keep_p, relevance, unit, doc_class, expires, whatsapp, screenshot, faces, lat,
-            near_dup_group, people_suggested, ai_category, issues, place);
         CREATE INDEX IF NOT EXISTS app_people ON media(people) WHERE people IS NOT NULL;
         CREATE INDEX IF NOT EXISTS app_people_suggested ON media(people_suggested) WHERE people_suggested IS NOT NULL;
         CREATE INDEX IF NOT EXISTS app_tags ON media(tags) WHERE tags IS NOT NULL;
@@ -239,6 +243,13 @@ public final class Database {
         CREATE INDEX IF NOT EXISTS app_sensitive ON media(sensitive) WHERE sensitive IS NOT NULL;
         CREATE INDEX IF NOT EXISTS app_expires ON media(expires) WHERE expires IS NOT NULL;
         """)
+        // New and small libraries get the list index here. A big older library gets it once, in the background
+        // (`buildListIndex`), because reading every row takes a while on a slow disk.
+        if try !hasListIndex(), try query("SELECT 1 FROM media LIMIT 1 OFFSET \(Self.smallLibrary)").isEmpty {
+            try buildListIndex()
+        } else {
+            try setListing()
+        }
         // Search index v2: keyed by media.rowid (v1 keyed by an unindexed path column, so every write scanned it).
         let ftsCols = Set(try query("PRAGMA table_info(media_fts)").compactMap { $0["name"] as? String })
         if ftsCols.contains("path") {
@@ -296,7 +307,27 @@ public final class Database {
             choices TEXT NOT NULL,         -- your verdict, note, tags and people, as JSON
             first_seen REAL, removed_at REAL,
             PRIMARY KEY(content_id, filename));
+        CREATE TABLE IF NOT EXISTS folder_notes(
+            path TEXT PRIMARY KEY,         -- a folder you described; covers the folders inside it too
+            purpose TEXT,                  -- FolderPurpose
+            about TEXT NOT NULL DEFAULT '',
+            ai_off INTEGER NOT NULL DEFAULT 0,  -- 1: never sent to an AI provider
+            changed REAL);
+        CREATE TABLE IF NOT EXISTS added_folders(
+            path TEXT PRIMARY KEY,         -- a folder you added, on any kind of drive
+            left_out INTEGER NOT NULL DEFAULT 0);  -- 1: a folder inside one, taken out with Remove from Library
         """)
+        if try query("SELECT 1 FROM meta WHERE key='added_folders'").isEmpty {
+            // Libraries from before this table: the folders known by their marker, if any of their files are still here.
+            for row in try query("SELECT path FROM roots") {
+                guard let p = row["path"] as? String else { continue }
+                let (c, a) = FolderScope.condition(p)
+                if !(try query("SELECT 1 FROM main.media WHERE \(c) AND moved_to IS NULL LIMIT 1", a)).isEmpty {
+                    try run("INSERT OR IGNORE INTO added_folders(path) VALUES(?)", [p])
+                }
+            }
+            try run("INSERT INTO meta(key, value) VALUES('added_folders','1')", [])
+        }
         // Files already missing before dates were kept: count from now.
         try exec("UPDATE media SET missing_since=CAST(strftime('%s','now') AS REAL) WHERE missing=1 AND missing_since IS NULL")
         // The drive journal (step 4): on/off per added folder, and how long the file was after the last write.
@@ -319,7 +350,93 @@ public final class Database {
 
     }
 
+    // MARK: the list index
+
+    /// Up to this many files, the list index is built while opening (well under a second).
+    static let smallLibrary = 5_000
+
+    /// Everything the grid, the counts, the sidebar and Home show about a file, folder first. A row of `media` is a few
+    /// KB of JSON, and a query that needs even one column missing from this index reads the whole library file, so all
+    /// of those go through `listing` below, which only has these columns. Need another one in a list? Add it here:
+    /// the index is rebuilt once when the columns change.
+    public static let listColumns = [
+        "folder", "filename", "kind", "verdict", "user_verdict", "missing", "moved_to", "size_bytes", "best_date", "exact_dup_of",
+        "near_dup_group", "best_of_group", "analyzed_at", "ai_keep", "ai_category", "ai_quality", "aesthetic", "keep_p",
+        "relevance", "priority", "protected", "sensitive", "unit", "doc_class", "expires", "whatsapp", "screenshot", "faces",
+        "lat", "lon", "place", "issues", "people", "people_suggested", "tags", "camera_original", "mtime", "first_seen",
+        "title", "sha256"]
+
+    public func hasListIndex() throws -> Bool {
+        try query("SELECT name FROM pragma_index_info('media_list') ORDER BY seqno").compactMap { $0["name"] as? String } == Self.listColumns
+    }
+
+    /// Builds the list index and drops the narrower ones it replaces. All or nothing; safe to call again.
+    /// Reads the whole library once: seconds on an SSD, up to a few minutes on a slow disk.
+    public func buildListIndex() throws {
+        if try !hasListIndex() {
+            try transaction {
+                try exec("DROP INDEX IF EXISTS main.media_list; CREATE INDEX main.media_list ON media(\(Self.listColumns.joined(separator: ", ")))")
+                // Rows from before first_seen existed: fill it in, so "new since you reviewed" is answered from the index.
+                // (Found through the new index; looking in the table itself would read the whole library a second time.)
+                try run("""
+                    UPDATE main.media SET first_seen=CAST(strftime('%s',scanned_at) AS REAL)
+                    WHERE rowid IN (SELECT rowid FROM main.media INDEXED BY media_list WHERE first_seen IS NULL)
+                    """)
+                for old in ["app_facets", "media_scores", "media_folder"] { try exec("DROP INDEX IF EXISTS main.\(old)") }
+            }
+        }
+        try setListing()
+    }
+
+    /// `FROM` source for the whole library, whatever `listing` is narrowed to. Same columns, no `path`.
+    public private(set) var wholeListing = "main.media"
+
+    /// A file's path, put together from the listing's columns.
+    public static let listedPath = "(iif(folder='/', '', folder) || '/' || filename)"
+
+    /// (Re)creates the temporary view `listing`: every file in `media`, or those matching `condition`, with the columns
+    /// above plus `path` and `rowid`. INDEXED BY because SQLite can't know how wide the rows are: left to choose, it
+    /// often picks a one-column index and then reads the records anyway.
+    public func setListing(_ condition: String? = nil) throws {
+        wholeListing = try hasListIndex() ? "main.media INDEXED BY media_list" : "main.media"
+        try exec("""
+            DROP VIEW IF EXISTS temp.listing;
+            CREATE TEMP VIEW listing AS SELECT rowid AS rowid, \(Self.listedPath) AS path,
+                \(Self.listColumns.joined(separator: ", ")) FROM \(wholeListing)\(condition.map { " WHERE " + $0 } ?? "");
+            """)
+    }
+
+    /// Camera models live only in the record JSON. Instead of reading every record, a big library is counted from
+    /// up to 1,500 evenly spaced photos, scaled up. Uses `listing`, so it follows its folder.
+    public func cameraCounts(limit: Int) throws -> (list: [(String, Int)], sampled: Bool) {
+        let ids = try query("SELECT rowid id FROM listing WHERE kind='photo'").compactMap { $0["id"] as? Int64 }
+        guard !ids.isEmpty else { return ([], false) }
+        let step = max(1, ids.count / 1_500)
+        let sample = stride(from: 0, to: ids.count, by: step).map { ids[$0] }
+        var counts: [String: Int] = [:]
+        for start in stride(from: 0, to: sample.count, by: 500) {
+            let some = sample[start..<min(start + 500, sample.count)].map(String.init).joined(separator: ",")
+            for r in try query("SELECT TRIM(COALESCE(json_extract(record,'$.camera.model'),'')) m FROM main.media WHERE rowid IN (\(some))") {
+                if let m = r["m"] as? String, !m.isEmpty { counts[m, default: 0] += step }
+            }
+        }
+        return (counts.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.prefix(limit).map { ($0.key, $0.value) }, step > 1)
+    }
+
+    /// How SQLite would run a query, one line per step (used by the speed checks).
+    public func plan(_ sql: String, _ args: [Any?] = []) throws -> [String] {
+        try query("EXPLAIN QUERY PLAN " + sql, args).compactMap { $0["detail"] as? String }
+    }
+
     // MARK: low level
+
+    /// Queries inside `body` stop as soon as the Swift task running them is cancelled (they throw
+    /// `CancellationError`), so a list you have already clicked away from never holds up the next one.
+    public func stoppingWhenCancelled<T>(_ body: () throws -> T) rethrows -> T {
+        sqlite3_progress_handler(db, 5_000, { _ in Task.isCancelled ? 1 : 0 }, nil)
+        defer { sqlite3_progress_handler(db, 0, nil, nil) }
+        return try body()
+    }
 
     public func exec(_ sql: String) throws {
         var err: UnsafeMutablePointer<CChar>?
@@ -369,12 +486,14 @@ public final class Database {
         let st = try prepare(sql); defer { sqlite3_finalize(st) }
         for (i, a) in args.enumerated() { bind(st, Int32(i + 1), a) }
         var rows: [[String: Any]] = []
+        let names = (0..<sqlite3_column_count(st)).map { String(cString: sqlite3_column_name(st, $0)) }
         var rc = sqlite3_step(st)
         while rc == SQLITE_ROW {
             defer { rc = sqlite3_step(st) }
             var row: [String: Any] = [:]
-            for c in 0..<sqlite3_column_count(st) {
-                let name = String(cString: sqlite3_column_name(st, c))
+            row.reserveCapacity(names.count)
+            for (i, name) in names.enumerated() {
+                let c = Int32(i)
                 switch sqlite3_column_type(st, c) {
                 case SQLITE_INTEGER: row[name] = sqlite3_column_int64(st, c)
                 case SQLITE_FLOAT: row[name] = sqlite3_column_double(st, c)
@@ -387,6 +506,7 @@ public final class Database {
             }
             rows.append(row)
         }
+        if rc & 0xFF == SQLITE_INTERRUPT { throw CancellationError() }
         // Stopping early on BUSY/CORRUPT used to return a silently partial result.
         guard rc == SQLITE_DONE else { throw DBError.classify(code: rc, message: String(cString: sqlite3_errmsg(db))) }
         return rows
@@ -471,7 +591,7 @@ public final class Database {
               suggested.isEmpty ? nil : suggested, tags.isEmpty ? nil : tags, issues.isEmpty ? nil : issues,
               isProtected, r.bestOfGroup, r.fileModified?.timeIntervalSince1970, r.missing == true ? 1 : nil,
               r.movedTo, r.unit, r.sensitive == true ? 1 : nil, r.docClass, r.expires.map(Self.isoString),
-              r.scores?.keep, r.scores?.relevance, r.scores?.priority, r.origin?.lastUsed.map(Self.isoString),
+              r.scores?.keep, r.scores?.relevance, r.userVerdict == nil ? r.scores?.priority : nil, r.origin?.lastUsed.map(Self.isoString),
               r.missing == true ? Date().timeIntervalSince1970 : nil])
         if let featurePrint, !featurePrint.isEmpty, Self.isContentID(r.sha256) {
             try run("INSERT OR REPLACE INTO cache.prints(content_id, featureprint) VALUES(?,?)", [r.sha256, featurePrint])
@@ -574,7 +694,7 @@ public final class Database {
 
     /// Paid API spend (Claude). Kept per day and model so the app, CLI and MCP share one daily budget.
     public func addSpend(day: String, provider: String, model: String, input: Int, output: Int,
-                         cacheRead: Int, cacheWrite: Int, usd: Double) throws {
+                         cacheRead: Int, cacheWrite: Int, usd: Double, key: String? = nil) throws {
         try run("""
         INSERT INTO spend(day, provider, model, requests, input_tokens, output_tokens, cache_read, cache_write, usd)
         VALUES(?,?,?,1,?,?,?,?,?)
@@ -582,6 +702,14 @@ public final class Database {
             output_tokens=output_tokens+excluded.output_tokens, cache_read=cache_read+excluded.cache_read,
             cache_write=cache_write+excluded.cache_write, usd=usd+excluded.usd
         """, [day, provider, model, input, output, cacheRead, cacheWrite, usd])
+        guard let key, provider == "claude" else { return }
+        try run("""
+        INSERT INTO claude_usage(day, key_id, model, requests, input_tokens, output_tokens, cache_read, cache_write, usd)
+        VALUES(?,?,?,1,?,?,?,?,?)
+        ON CONFLICT(day, key_id, model) DO UPDATE SET requests=requests+1, input_tokens=input_tokens+excluded.input_tokens,
+            output_tokens=output_tokens+excluded.output_tokens, cache_read=cache_read+excluded.cache_read,
+            cache_write=cache_write+excluded.cache_write, usd=usd+excluded.usd
+        """, [day, key, model, input, output, cacheRead, cacheWrite, usd])
     }
 
     public func spendUSD(day: String, provider: String) throws -> Double {

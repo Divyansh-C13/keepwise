@@ -2,12 +2,20 @@ import SwiftUI
 import AppKit
 import KeepwiseCore
 
+/// What would move, where to, and one button: nothing else to know before a cleanup.
 struct CleanupPreview: View {
     let split: LibraryActions.Partition
-    /// Returns `(chosenPaths, includeProtected)` or `(nil, false)` on Cancel.
-    let finish: ([String]?, Bool) -> Void
+    /// The files, whether protected ones are among them, and the folder; or nil on Cancel.
+    let finish: ((paths: [String], includeProtected: Bool, to: URL)?) -> Void
     @State private var includeProtected = false
     @State private var excluded: Set<String> = []
+    @State private var destination: URL
+    @State private var refusal: String?
+
+    init(split: LibraryActions.Partition, finish: @escaping ((paths: [String], includeProtected: Bool, to: URL)?) -> Void) {
+        self.split = split; self.finish = finish
+        _destination = State(initialValue: LibraryActions.suggestedCleanupFolder(for: split.movable + split.protected, used: MoveService.destinations))
+    }
 
     private var selectedMovable: [String] { split.movable.filter { !excluded.contains($0) } }
     private var selectedProtected: [String] { includeProtected ? split.protected.filter { !excluded.contains($0) } : [] }
@@ -15,39 +23,47 @@ struct CleanupPreview: View {
 
     var body: some View {
         let totalCount = selectedTargets.count
-        let approxBytes = selectedTargets.reduce(Int64(0)) { $0 + (split.sizes[$1] ?? 0) }
+        let bytes = selectedTargets.reduce(Int64(0)) { $0 + (split.sizes[$1] ?? 0) }
 
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Review before moving to Cleanup").font(Theme.caption(23, weight: .bold))
-            Text("\(totalCount.formatted()) \(totalCount == 1 ? "item" : "items") · \(approxBytes.bytesText) estimated")
-                .font(.system(size: Theme.sz(14), weight: .semibold)).monospacedDigit()
-            Text("Choose a separate Cleanup folder. Nothing goes to Trash. Keep the undo log with the files so you can use Put Back in Activity & Recovery. Moving files on the same drive won’t free space.")
-                .font(.system(size: Theme.sz(12))).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(totalCount == 0 ? "Nothing chosen to move" : "Move \(totalCount.fileCountText) to Cleanup?").font(Theme.caption(23, weight: .bold))
+                    .contentTransition(.numericText())
+                Text(totalCount == 1 ? "\(bytes.bytesText). Nothing is deleted: it goes to the folder below, and Put Back returns it to where it was."
+                     : "\(bytes.bytesText). Nothing is deleted: they go to the folder below, and Put Back returns them to where they were.")
+                    .font(.system(size: Theme.sz(13))).foregroundStyle(.secondary).monospacedDigit()
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             List {
-                Section("Will move to Cleanup · \(selectedMovable.count) of \(split.movable.count)") {
+                if split.protected.isEmpty && split.skipped.isEmpty {
                     ForEach(split.movable, id: \.self) { path in checkRow(path) }
+                } else {
+                    Section("Moving (\(selectedMovable.count.formatted()))") {
+                        ForEach(split.movable, id: \.self) { path in checkRow(path) }
+                    }
                 }
                 if !split.protected.isEmpty {
-                    Section(includeProtected ? "Protected items included · \(selectedProtected.count)" : "Protected (staying safe) · \(split.protected.count)") {
+                    Section(includeProtected ? "Protected, moving too (\(selectedProtected.count.formatted()))" : "Protected, staying (\(split.protected.count.formatted()))") {
                         ForEach(split.protected, id: \.self) { path in
                             if includeProtected { checkRow(path) } else { staticRow(path) }
                         }
                     }
                 }
                 if !split.skipped.isEmpty {
-                    Section("Staying in place · \(split.skipped.count)") {
+                    Section("Staying where they are (\(split.skipped.count.formatted()))") {
                         ForEach(split.skipped, id: \.path) { item in
-                            VStack(alignment: .leading, spacing: 2) {
-                                staticRow(item.path)
-                                Text(item.reason).font(.system(size: Theme.sz(11))).foregroundStyle(.secondary)
-                            }
+                            staticRow(item.path, item.reason)
                         }
                     }
                 }
             }
+            .listStyle(.inset)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairline))
             if !split.protected.isEmpty {
-                Toggle("Also move \(split.protected.count) protected items", isOn: $includeProtected)
+                Toggle(split.protected.count == 1 ? "Also move the protected file" : "Also move the \(split.protected.count.formatted()) protected files", isOn: $includeProtected)
             }
+            place
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) {
                     selectAllButton
@@ -61,7 +77,48 @@ struct CleanupPreview: View {
             }
         }
         .padding(20)
-        .frame(minWidth: 620, idealWidth: 680, minHeight: 500, idealHeight: 560)
+        .frame(minWidth: 620, idealWidth: 700, minHeight: 500, idealHeight: 580)
+    }
+
+    private var place: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Image(systemName: "folder.fill").font(.system(size: Theme.sz(20))).foregroundStyle(Theme.indigo).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(destination.lastPathComponent).font(.system(size: Theme.sz(13), weight: .semibold))
+                    Text(whereItIs).font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                }
+                .accessibilityElement(children: .combine)
+                Spacer(minLength: 8)
+                Button("Change…", action: choosePlace).scaledButton()
+            }
+            .help(destination.path)
+            if let refusal { Label(refusal, systemImage: "exclamationmark.triangle").font(.system(size: Theme.sz(12))).foregroundStyle(Theme.marigold) }
+        }
+        .padding(12)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private var whereItIs: String {
+        let parent = destination.deletingLastPathComponent().path
+        let new = FileManager.default.fileExists(atPath: destination.path) ? "" : "New folder "
+        if parent == NSHomeDirectory() { return new.isEmpty ? "In your home folder" : new + "in your home folder" }
+        if (parent as NSString).deletingLastPathComponent == "/Volumes" {
+            let name = (parent as NSString).lastPathComponent
+            return new.isEmpty ? "On “\(name)”" : new + "on “\(name)”"
+        }
+        return new + (new.isEmpty ? "In " : "in ") + (parent as NSString).abbreviatingWithTildeInPath
+    }
+
+    private func choosePlace() {
+        let p = NSOpenPanel()
+        p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = true
+        p.message = "Choose the folder to move files to. A separate, empty folder is best."
+        p.prompt = "Choose"
+        p.directoryURL = destination.deletingLastPathComponent()
+        guard p.runModal() == .OK, let url = p.url else { return }
+        refusal = LibraryActions.destinationRejectionReason(url)
+        if refusal == nil { destination = url }
     }
 
     @ViewBuilder private var selectAllButton: some View {
@@ -71,9 +128,11 @@ struct CleanupPreview: View {
     }
 
     @ViewBuilder private func actionButtons(totalCount: Int) -> some View {
-        Button("Cancel") { finish(nil, false) }.keyboardShortcut(.cancelAction)
-        Button("Choose Cleanup Folder…") { finish(selectedTargets, includeProtected) }
-            .buttonStyle(.borderedProminent).disabled(totalCount == 0)
+        Button("Cancel") { finish(nil) }.keyboardShortcut(.cancelAction)
+        Button(totalCount == 0 ? "Move" : "Move \(totalCount.fileCountText.replacingOccurrences(of: "file", with: "File"))") {
+            finish((selectedTargets, includeProtected, destination))
+        }
+        .keyboardShortcut(.defaultAction).mainButton().disabled(totalCount == 0)
     }
 
     private func checkRow(_ path: String) -> some View {
@@ -96,11 +155,17 @@ struct CleanupPreview: View {
         }
     }
 
-    private func staticRow(_ path: String) -> some View {
+    /// The file, and why it stays (else where it is).
+    private func staticRow(_ path: String, _ reason: String? = nil) -> some View {
         HStack(spacing: 10) {
             CleanupRowThumb(path: path)
-            Text(path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
-                .lineLimit(1).truncationMode(.middle).help(path).textSelection(.enabled)
+            VStack(alignment: .leading, spacing: 1) {
+                Text((path as NSString).lastPathComponent).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                Text(reason ?? ((path as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath)
+                    .font(.system(size: Theme.sz(11))).foregroundStyle(.secondary).lineLimit(reason == nil ? 1 : 3).truncationMode(.middle)
+                    .fixedSize(horizontal: false, vertical: reason != nil)
+            }
+            .help(path)
         }
     }
 }
@@ -170,7 +235,7 @@ struct CleanupSummarySheet: View {
                     }
 
                     if summary.sameDrive && summary.movedCount > 0 {
-                        Label("These files moved on the same drive, so disk space stays used until you later move them to Trash and empty Trash.", systemImage: "internaldrive")
+                        Label("\(summary.movedCount == 1 ? "It still takes" : "They still take") up space. When you're sure, use Trash… in Activity & Recovery and then empty the Trash in Finder.", systemImage: "internaldrive")
                             .font(.system(size: Theme.sz(12)))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -220,7 +285,7 @@ struct CleanupSummarySheet: View {
                                             .textSelection(.enabled)
                                     }
                                     if summary.failures.count > 15 {
-                                        Text("+ \((summary.failures.count - 15).formatted()) more — see Activity & Recovery for the full log.")
+                                        Text("+ \((summary.failures.count - 15).formatted()) more. Activity & Recovery has the full list.")
                                             .font(.system(size: Theme.sz(11.5)))
                                             .foregroundStyle(.secondary)
                                     }
@@ -291,7 +356,7 @@ struct CleanupSummarySheet: View {
                 dismiss()
                 onUndo(log)
             } label: {
-                Label("Undo Move", systemImage: "arrow.uturn.backward")
+                Label("Put Back", systemImage: "arrow.uturn.backward")
             }
             .help("Put these moved files back in their original folders")
         }
@@ -307,7 +372,7 @@ struct CleanupSummarySheet: View {
 
     private var doneButton: some View {
         Button("Done") { dismiss() }
-            .buttonStyle(.borderedProminent)
+            .mainButton()
             .keyboardShortcut(.cancelAction)
     }
 

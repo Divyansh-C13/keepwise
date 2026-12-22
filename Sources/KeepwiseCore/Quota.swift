@@ -46,7 +46,7 @@ public enum QuotaError: Error, CustomStringConvertible {
     public var description: String {
         switch self {
         case .noAccounts: "No account with a key in the Keychain"
-        case .authFailed: "API key was rejected on every enabled account — check your key in Settings"
+        case .authFailed: "Every key that is on was rejected. Check your keys in Settings."
         case .dailyExhausted(let m): "Daily quota used up on every account for \(m)"
         case .waitTooLong(let m, let s): "\(m) is busy on every account (next slot in \(Int(s)) s)"
         }
