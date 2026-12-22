@@ -21,6 +21,10 @@ struct KeepwiseApp: App {
         d.set(true, forKey: "carriedOverLegacySettings")
     }
 
+    /// The Go menu, in sidebar order: ⌘1 to ⌘8.
+    private static let places: [LibraryFilter] = [.overview, .all, .needsEyes, .verdict(.duplicate), .nearDuplicates, .verdict(.junk), .peopleMap, .paperwork]
+    @Environment(\.openWindow) private var openWindow
+
     var body: some Scene {
         // One window: a folder opened from Finder or the Dock joins it instead of opening another.
         Window("Keepwise", id: "main") {
@@ -40,14 +44,17 @@ struct KeepwiseApp: App {
                 Button("Add Folder…") { NotificationCenter.default.post(name: .scanFolder, object: nil) }
                     .keyboardShortcut("o")
                     .disabled(jobs.running)
+                Button("Check for New Files") { jobs.checkForNewFiles(store: store) }
+                    .keyboardShortcut("r")
+                    .disabled(jobs.running || store.isNew)
                 Button("Check All Ticked Folders with AI…") { jobs.analyze(store: store, whole: true) }
                     .keyboardShortcut("r", modifiers: [.command, .shift])
-                    .disabled(jobs.running || store.config.localOnly)
+                    .disabled(jobs.running || store.config.localOnly || store.isNew)
                 Divider()
                 Button("Export List as Spreadsheet (CSV)…") { NotificationCenter.default.post(name: .exportCSV, object: nil) }
                     .keyboardShortcut("e")
                     .disabled(store.filter == .overview || store.filter == .peopleMap || store.items.isEmpty)
-                Button(store.selection.isEmpty ? "Move Current List to Cleanup Folder…" : "Move \(store.selection.count.fileCountText) to Cleanup Folder…") { NotificationCenter.default.post(name: .moveList, object: nil) }
+                Button(store.selection.isEmpty ? "Move This List to Cleanup…" : "Move \(store.selection.count.fileCountText) to Cleanup…") { NotificationCenter.default.post(name: .moveList, object: nil) }
                     .disabled(jobs.running || store.filter == .overview || store.filter == .peopleMap || (store.selection.isEmpty && store.items.isEmpty))
             }
             CommandGroup(after: .sidebar) {
@@ -63,6 +70,16 @@ struct KeepwiseApp: App {
                     .keyboardShortcut("/", modifiers: [.command, .shift])
                 Button("Practice Review") { NotificationCenter.default.post(name: .practiceReview, object: nil) }
                 Button("Welcome Guide") { NotificationCenter.default.post(name: .showWelcome, object: nil) }
+            }
+            CommandMenu("Go") {
+                ForEach(Array(Self.places.enumerated()), id: \.offset) { i, f in
+                    Button(f.title) { store.filter = f }
+                        .keyboardShortcut(KeyEquivalent(Character(String(i + 1))), modifiers: .command)
+                }
+                .disabled(store.isNew || store.reviewOpen)
+                Divider()
+                Button("Activity & Recovery") { openWindow(id: "activity") }.keyboardShortcut("a", modifiers: [.command, .option])
+                Button("AI Usage") { openWindow(id: "usage") }
             }
             CommandMenu("Choice") {
                 Button("Keep") { store.setVerdict(.keep, for: store.selection) }.keyboardShortcut("k", modifiers: .command)

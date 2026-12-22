@@ -52,6 +52,7 @@ func polishChecks() async throws {
     accountNameChecks()
     dateRangeChecks()
     try await cleanupFolderChecks()
+    try await addedFolderChecks()
 }
 
 /// Cleanup goes to the drive the files are on, and what was moved there never comes back as new files.
@@ -96,4 +97,39 @@ private func dateRangeChecks() {
     }
     var f = SearchFilters(); f.from = day(2024, 1, 1)
     check(f.taken(now: now, calendar: cal) == .custom)
+}
+
+/// "Check for New Files" looks where you added folders, and never brings back what you took out of the library.
+private func addedFolderChecks() async throws {
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: tmp) }
+    let photos = tmp.appendingPathComponent("photos"), trip = photos.appendingPathComponent("trip")
+    let old = tmp.appendingPathComponent("photos old")   // sorts between "photos" and "photos/trip"
+    for d in [trip, old] { try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true) }
+    func write(_ name: String, in d: URL) throws { try Data(name.utf8).write(to: d.appendingPathComponent(name)) }
+    try write("a.txt", in: photos); try write("t1.txt", in: trip); try write("o.txt", in: old)
+    let db = try Database(url: tmp.appendingPathComponent("lib.sqlite"))
+    func names() throws -> [String] { try db.query("SELECT filename f FROM media ORDER BY f").compactMap { $0["f"] as? String } }
+    func recheck() async throws {
+        var o = LocalPipeline.Options(); o.recheck = true
+        for f in try db.addedFolders() { _ = try await LocalPipeline(db: db, options: o).scan(URL(fileURLWithPath: f)) }
+    }
+    for d in [photos, trip, old] { _ = try await LocalPipeline(db: db).scan(d) }
+    let real = Keepwise.canonicalPath(tmp.path)
+    check(try db.addedFolders() == ["\(real)/photos old", "\(real)/photos"])
+    try write("b.txt", in: photos); try write("t2.txt", in: trip)
+    try await recheck()
+    check(try names() == ["a.txt", "b.txt", "o.txt", "t1.txt", "t2.txt"])
+    // A folder inside an added one, taken out: stays out, also when its parent is looked through again.
+    try db.removeFromLibrary("\(real)/photos/trip")
+    try await recheck()
+    check(try names() == ["a.txt", "b.txt", "o.txt"])
+    // An added folder, taken out: not looked at again.
+    try db.removeFromLibrary("\(real)/photos old")
+    check(try db.addedFolders() == ["\(real)/photos"])
+    // Adding it yourself brings it back.
+    _ = try await LocalPipeline(db: db).scan(trip)
+    try write("t3.txt", in: trip)
+    try await recheck()
+    check(try names() == ["a.txt", "b.txt", "t1.txt", "t2.txt", "t3.txt"])
 }

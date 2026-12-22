@@ -25,9 +25,10 @@ final class JobRunner {
     var scanWarnings: [String] = []
     private var retryFolders: [URL] = []
     private var retryJournal = false
+    @ObservationIgnored private var retryRecheck = false
     private var networkJob = false
     var canRetry: Bool { !retryFolders.isEmpty && outcome != .complete && !running }
-    func retryScan(store: LibraryStore) { scanFolders(retryFolders, store: store, keepJournal: retryJournal) }
+    func retryScan(store: LibraryStore) { scanFolders(retryFolders, store: store, keepJournal: retryJournal, recheck: retryRecheck) }
     func cancelNetworkJob() { if networkJob { cancel() } }
     var running = false
     /// Reading the very first folder: Home shows the scan itself until it is done.
@@ -74,20 +75,33 @@ final class JobRunner {
         if log.count > 400 { log.removeFirst(log.count - 400) }
     }
 
-    func scan(_ folder: URL, store: LibraryStore) {
-        scanFolders([folder], store: store)
+    /// Looks through one folder already in the library for anything new, changed or gone.
+    func checkForNewFiles(in folder: String, store: LibraryStore) {
+        scanFolders([URL(fileURLWithPath: folder, isDirectory: true)], store: store, recheck: true)
     }
 
-    func scanFolders(_ folders: [URL], store: LibraryStore, keepJournal: Bool = false) {
+    /// Looks through the folders you added (those that are connected) for anything new, changed or gone.
+    func checkForNewFiles(store: LibraryStore) {
+        guard !running else { return }
+        let added = store.watchedFolders, here = added.filter { FileManager.default.fileExists(atPath: $0) }
+        guard !here.isEmpty else {
+            store.showToast(added.isEmpty ? "Add a folder first." : "Your folders aren’t connected. Plug in the drive and try again.")
+            return
+        }
+        scanFolders(here.map { URL(fileURLWithPath: $0, isDirectory: true) }, store: store, recheck: true)
+    }
+
+    func scanFolders(_ folders: [URL], store: LibraryStore, keepJournal: Bool = false, recheck: Bool = false) {
         self.store = store
         guard !running, !folders.isEmpty else { return }
-        let label = folders.count == 1 ? folders[0].lastPathComponent : "\(folders.count) folders"
+        let label = folders.count == 1 ? "“\(folders[0].lastPathComponent)”" : "\(folders.count) folders"
         let first = store.folderStats.isEmpty && store.totalCount == 0
-        start("Scanning \(label)")
+        start(recheck ? "Checking \(label) for new files" : "Scanning \(label)")
         firstScan = first
         let locate = store.config.lookupPlaces
         retryFolders = folders
         retryJournal = keepJournal
+        retryRecheck = recheck
         networkJob = locate
         let throttle = ProgressThrottle()
         task = Task.detached(priority: .utility) { [weak self] in
@@ -101,6 +115,7 @@ final class JobRunner {
                 var warnings: [String] = []
                 var options = LocalPipeline.Options()
                 options.geocode = locate
+                options.recheck = recheck
                 for (idx, folder) in folders.enumerated() {
                     if Task.isCancelled { stopped = true; break }
                     let prefix = folders.count > 1 ? "[\(idx + 1)/\(folders.count) \(folder.lastPathComponent)] " : ""
@@ -130,7 +145,7 @@ final class JobRunner {
                 }
                 let msg = stopped
                     ? "Stopped scanning \(label) after \(totalNew.fileCountText)."
-                    : (totalSkipped == 0 && totalNew > 0 ? "Added \(totalNew.fileCountText) from \(label)" : "Scanned \(label): \(totalNew.formatted()) new, \(totalSkipped.formatted()) unchanged")
+                    : (totalNew == 0 ? "No new files in \(label)" : totalSkipped == 0 ? "Added \(totalNew.fileCountText) from \(label)" : "Found \(totalNew == 1 ? "1 new or changed file" : "\(totalNew.formatted()) new or changed files") in \(label)")
                         + (totalFailed > 0 ? ", \(totalFailed.formatted()) couldn't be read." : ".")
                 // Plain words: the drive was recognised, nothing was lost, nothing was paid for twice.
                 let notes = renamed.map { r in

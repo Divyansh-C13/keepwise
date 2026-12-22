@@ -32,7 +32,10 @@ private struct ShortcutGuide: View {
         return [
             ("Library", [
                 ("Add folder", "⌘ O"),
-                ("Check unchecked files with AI", "⇧ ⌘ R"),
+                ("Check for new files", "⌘ R"),
+                ("Check with AI", "⇧ ⌘ R"),
+                ("Home, All Files, To Review…", "⌘ 1 to ⌘ 8"),
+                ("Search", "⌘ F"),
                 ("Export list as CSV", "⌘ E"),
                 ("Show or hide details panel", "⌥ ⌘ I"),
                 ("Bigger / smaller text", "⌘ + / ⌘ −"),

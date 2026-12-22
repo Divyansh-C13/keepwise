@@ -276,6 +276,8 @@ struct FolderRow: View {
                 }
             }
             Divider()
+            Button("Check for New Files") { store.jobs?.checkForNewFiles(in: node.path, store: store) }
+                .disabled(offline || store.jobs?.running == true)
             Button("Show in Finder") { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: node.path) }
                 .disabled(offline)
             Divider()
