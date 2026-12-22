@@ -14,29 +14,47 @@ public enum ClaudeModels {
         /// Server-side fallback on a safety decline is available for this model.
         public var fallbacks: Bool
         public var blurb: String
+        public var older = false
     }
 
     public static let defaultModel = "claude-haiku-5-5"   // cheapest; good enough for keep/junk sorting (see design 2026-12-16)
 
     public static let catalog: [Info] = [
-        .init(id: "claude-opus-5-5", name: "Claude Opus 5.5", input: 4, output: 20, cacheRead: 0.20, fallbacks: true,
-              blurb: "Most careful judgement on what is worth keeping; best on handwriting, multilingual text and documents. About $0.01–0.02 a photo."),
-        .init(id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", input: 2, output: 10, cacheRead: 0.10, fallbacks: true,
-              blurb: "Nearly as good as Opus at half the price. About $0.005–0.01 a photo."),
         .init(id: "claude-haiku-5-5", name: "Claude Haiku 5.5", input: 0.10, output: 0.50, cacheRead: 0.01, fallbacks: false,
-              blurb: "Very cheap and fast for big libraries; weaker on subtle keep/junk calls. Well under $0.001 a photo."),
+              blurb: "Fast and very cheap, even for big libraries. Well under $0.001 a photo."),
+        .init(id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", input: 2, output: 10, cacheRead: 0.10, fallbacks: true,
+              blurb: "Better at close calls and at reading documents. About $0.005–0.01 a photo."),
+        .init(id: "claude-opus-5-6", name: "Claude Opus 5.6", input: 4, output: 20, cacheRead: 0.20, fallbacks: true,
+              blurb: "Most careful judgement; best with handwriting and mixed languages. About $0.01–0.02 a photo."),
         .init(id: "claude-fable-5-2", name: "Claude Fable 5.2", input: 8, output: 40, cacheRead: 0.20, fallbacks: true,
-              blurb: "Anthropic's most capable model; overkill for sorting and twice Opus's price."),
+              blurb: "Anthropic's most capable model. More than sorting needs, at twice the price of Opus."),
+        .init(id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", input: 2, output: 10, cacheRead: 0.10, fallbacks: true,
+              blurb: "The previous Sonnet, at the same price.", older: true),
+        .init(id: "claude-opus-5-5", name: "Claude Opus 5.5", input: 4, output: 20, cacheRead: 0.20, fallbacks: true,
+              blurb: "The previous Opus, at the same price.", older: true),
     ]
+    /// Models Keepwise doesn't offer but Anthropic may answer with when the chosen one declines (US$ per million tokens).
+    static let fallbackPrices: [String: (input: Double, output: Double, cacheRead: Double)] = [
+        "claude-opus-5": (5, 25, 0.5), "claude-opus-4-8": (5, 25, 0.5), "claude-opus-4-7": (5, 25, 0.5),
+        "claude-opus-4-6": (5, 25, 0.5), "claude-sonnet-5": (2, 10, 0.2), "claude-sonnet-4-6": (3, 15, 0.3),
+    ]
+
+    /// What Settings lists: the current models, plus an older one only while you still use it.
+    public static func offered(selected: String) -> [Info] { catalog.filter { !$0.older || $0.id == selected } }
 
     public static func info(_ id: String) -> Info? { catalog.first { $0.id == id } }
 
     /// Cost of one request. Cache writes bill at 1.25x input, cache reads at the cache-read rate.
     public static func cost(model: String, input: Int, output: Int, cacheRead: Int, cacheWrite: Int) -> Double {
-        let p = info(model) ?? catalog[0]
+        let p = info(model).map { ($0.input, $0.output, $0.cacheRead) } ?? fallbackPrices[model].map { ($0.input, $0.output, $0.cacheRead) }
+            ?? (8, 40, 0.20)   // unknown: assume the dearest, so a limit is never passed by surprise
         let m = 1_000_000.0
-        return Double(input) * p.input / m + Double(output) * p.output / m
-            + Double(cacheRead) * p.cacheRead / m + Double(cacheWrite) * p.input * 1.25 / m
+        return Double(input) * p.0 / m + Double(output) * p.1 / m
+            + Double(cacheRead) * p.2 / m + Double(cacheWrite) * p.0 * 1.25 / m
+    }
+
+    static func cost(model: String, _ u: ClaudeClient.Usage) -> Double {
+        cost(model: model, input: u.input, output: u.output, cacheRead: u.cacheRead, cacheWrite: u.cacheWrite)
     }
 }
 
@@ -44,6 +62,7 @@ public enum ClaudeModels {
 /// keep/junk decision and, when asked, the description together, so the image is sent once.
 public struct ClaudeClient: Sendable {
     public static let endpoint = URL(string: "https://api.anthropic.com/v1/messages")!
+    static let models = URL(string: "https://api.anthropic.com/v1/models")!
     static let apiVersion = "2026-10-21"
     let session: URLSession
 
@@ -53,10 +72,22 @@ public struct ClaudeClient: Sendable {
         c.timeoutIntervalForResource = 300
         session = URLSession(configuration: c)
     }
+    /// For the regression checks: a session that never reaches the network.
+    package init(session: URLSession) { self.session = session }
 
     public struct Usage: Sendable {
         public var input = 0, output = 0, cacheRead = 0, cacheWrite = 0
         public var total: Int { input + output + cacheRead + cacheWrite }
+    }
+
+    /// Claude answered, and charged for it, but the answer can't be used. Carries what it cost.
+    public struct Unusable: Error, LocalizedError {
+        public var reason: GeminiError
+        public var usage: Usage
+        public var model: String
+        /// Asking again can work.
+        var retry = false
+        public var errorDescription: String? { reason.description }
     }
 
     public struct Result {
@@ -104,16 +135,21 @@ public struct ClaudeClient: Sendable {
             usage.cacheWrite = u["cache_creation_input_tokens"] as? Int ?? 0
         }
         let stop = j["stop_reason"] as? String
+        let answered = j["model"] as? String ?? model
         if stop == "refusal" {
             let cat = ((j["stop_details"] as? [String: Any])?["category"] as? String) ?? "unspecified"
-            throw GeminiError.blocked("Claude declined (\(cat))")
+            // Whether a decline is charged depends on its category; counted as charged, so we never show too little.
+            throw Unusable(reason: .blocked("Claude declined (\(cat))"), usage: usage, model: answered)
+        }
+        if stop == "schema_enforcement_failed" {
+            throw Unusable(reason: .parse("Claude's answer didn't fit the expected form"), usage: usage, model: answered, retry: true)
         }
         let blocks = j["content"] as? [[String: Any]] ?? []
         let out = blocks.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined()
         func parse(_ d: Data?) -> [String: Any]? { d.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } }
         guard let obj = parse(out.data(using: .utf8)) ?? parse(extractJSONObject(out)) else {
-            if stop == "max_tokens" { throw GeminiError.parse("Claude ran out of output tokens before finishing JSON") }
-            throw GeminiError.parse("Claude returned no JSON: \(out.prefix(300))")
+            throw Unusable(reason: .parse(stop == "max_tokens" ? "Claude ran out of output tokens before finishing JSON"
+                                          : "Claude returned no JSON: \(out.prefix(300))"), usage: usage, model: answered)
         }
 
         let d = obj["decision"] as? [String: Any] ?? [:]
@@ -132,15 +168,14 @@ public struct ClaudeClient: Sendable {
         if let s = d["setting"] as? String { answers["setting"] = ["choice": s] }
         var desc: Data?
         if let dd = obj["description"] as? [String: Any] { desc = try? JSONSerialization.data(withJSONObject: dd) }
-        return Result(answers: answers, description: desc, usage: usage, model: j["model"] as? String ?? model)
+        return Result(answers: answers, description: desc, usage: usage, model: answered)
     }
 
-    /// A one-token request: checks the key works and the model is reachable. Costs a fraction of a cent.
-    public func ping(model: String, key: String) async throws -> String {
-        let j = try await post(body: ["model": model, "max_tokens": 16,
-                                      "messages": [["role": "user", "content": "Reply with the word OK."]]],
-                               key: key, beta: nil)
-        return j["model"] as? String ?? model
+    /// Asks Anthropic whether this key works and may use the model. Free: nothing is generated.
+    public func verify(model: String, key: String) async throws {
+        var req = URLRequest(url: Self.models.appendingPathComponent(model))
+        req.timeoutInterval = 20
+        _ = try await send(req, key: key, beta: nil)
     }
 
     /// End-to-end check of key, model, schema and parsing on a tiny generated picture (a blank grey square, so the
@@ -158,15 +193,35 @@ public struct ClaudeClient: Sendable {
                                  context: "File: IMG_0001.jpg\nDate: 2024-05-01", describe: true, describeHints: nil)
     }
 
+    /// `selfTest` for one of your keys, with its cost recorded like any other request.
+    public func test(key: ClaudeKey, config: AppConfig, db: Database) async throws -> (result: Result, usd: Double) {
+        guard let secret = KeyStore.key(for: key.id, service: KeyStore.anthropicService) else { throw ClaudeSetupError.noKey }
+        func record(_ model: String, _ u: Usage) -> Double {
+            let usd = ClaudeModels.cost(model: model, u)
+            try? db.addSpend(day: QuotaDay.today, provider: "claude", model: model, input: u.input, output: u.output,
+                             cacheRead: u.cacheRead, cacheWrite: u.cacheWrite, usd: usd, key: key.id)
+            return usd
+        }
+        do {
+            let r = try await selfTest(model: config.claudeModel, key: secret, effort: config.claudeEffort)
+            return (r, record(r.model, r.usage))
+        } catch let e as Unusable { _ = record(e.model, e.usage); throw e.reason }
+    }
+
     func post(body: [String: Any], key: String, beta: String?) async throws -> [String: Any] {
         var req = URLRequest(url: Self.endpoint)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "content-type")
+        // Keep the structured output schema identical across requests and worker processes.
+        req.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+        return try await send(req, key: key, beta: beta)
+    }
+
+    private func send(_ request: URLRequest, key: String, beta: String?) async throws -> [String: Any] {
+        var req = request
         req.setValue(key, forHTTPHeaderField: "x-api-key")
         req.setValue(Self.apiVersion, forHTTPHeaderField: "anthropic-version")
         if let beta { req.setValue(beta, forHTTPHeaderField: "anthropic-beta") }
-        // Keep the structured output schema identical across requests and worker processes.
-        req.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
         let data: Data, resp: URLResponse
         try AppConfig.requireNetwork()
         do { (data, resp) = try await session.data(for: req) }
@@ -195,12 +250,17 @@ public struct ClaudeClient: Sendable {
         let err = json["error"] as? [String: Any]
         let type = err?["type"] as? String ?? ""
         let msg = (err?["message"] as? String) ?? String(data: raw.prefix(300), encoding: .utf8) ?? "HTTP \(code)"
+        let detail = (err?["details"] as? [String: Any])?["error_code"] as? String
         switch code {
+        case 429 where detail == "enforced_spend_limit_reached":
+            return .rateLimited(retryAfter: retryAfter, perDay: true, message: "This account reached its monthly spending cap at Anthropic")
+        case 402: return .auth("This account has a billing problem at Anthropic: \(msg)")
         case 429: return .rateLimited(retryAfter: retryAfter, perDay: false, message: msg)
         case 408: return .transport(msg)
         case 500, 502, 503, 504, 529: return .overloaded(msg)
-        case 401, 403: return .auth(msg)
-        case 400 where msg.lowercased().contains("credit balance"): return .auth("Anthropic account has no credit: \(msg)")
+        case 401: return .auth("Anthropic doesn't recognise this key. It may have been deleted or mistyped")
+        case 403: return .auth("This key isn't allowed to do this: \(msg)")
+        case 400 where msg.lowercased().contains("credit balance"): return .auth("This Anthropic account has no credit left. Add some under Billing in the Claude Console")
         case 400, 404, 413, 422: return .badRequest(type.isEmpty ? msg : "\(type): \(msg)")
         default: return .http(code, msg)
         }

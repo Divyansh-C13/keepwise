@@ -174,6 +174,13 @@ public final class Database {
             output_tokens INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0,
             cache_write INTEGER NOT NULL DEFAULT 0, usd REAL NOT NULL DEFAULT 0,
             PRIMARY KEY(day, provider, model));
+        -- The same Claude use as `spend`, split by which of your keys paid for it.
+        CREATE TABLE IF NOT EXISTS claude_usage(
+            day TEXT NOT NULL, key_id TEXT NOT NULL, model TEXT NOT NULL,
+            requests INTEGER NOT NULL DEFAULT 0, errors INTEGER NOT NULL DEFAULT 0, input_tokens INTEGER NOT NULL DEFAULT 0,
+            output_tokens INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0,
+            cache_write INTEGER NOT NULL DEFAULT 0, usd REAL NOT NULL DEFAULT 0,
+            PRIMARY KEY(day, key_id, model));
         CREATE TABLE IF NOT EXISTS quota(
             day TEXT NOT NULL, account TEXT NOT NULL, model TEXT NOT NULL,
             requests INTEGER NOT NULL DEFAULT 0, tokens INTEGER NOT NULL DEFAULT 0,
@@ -667,7 +674,7 @@ public final class Database {
 
     /// Paid API spend (Claude). Kept per day and model so the app, CLI and MCP share one daily budget.
     public func addSpend(day: String, provider: String, model: String, input: Int, output: Int,
-                         cacheRead: Int, cacheWrite: Int, usd: Double) throws {
+                         cacheRead: Int, cacheWrite: Int, usd: Double, key: String? = nil) throws {
         try run("""
         INSERT INTO spend(day, provider, model, requests, input_tokens, output_tokens, cache_read, cache_write, usd)
         VALUES(?,?,?,1,?,?,?,?,?)
@@ -675,6 +682,14 @@ public final class Database {
             output_tokens=output_tokens+excluded.output_tokens, cache_read=cache_read+excluded.cache_read,
             cache_write=cache_write+excluded.cache_write, usd=usd+excluded.usd
         """, [day, provider, model, input, output, cacheRead, cacheWrite, usd])
+        guard let key, provider == "claude" else { return }
+        try run("""
+        INSERT INTO claude_usage(day, key_id, model, requests, input_tokens, output_tokens, cache_read, cache_write, usd)
+        VALUES(?,?,?,1,?,?,?,?,?)
+        ON CONFLICT(day, key_id, model) DO UPDATE SET requests=requests+1, input_tokens=input_tokens+excluded.input_tokens,
+            output_tokens=output_tokens+excluded.output_tokens, cache_read=cache_read+excluded.cache_read,
+            cache_write=cache_write+excluded.cache_write, usd=usd+excluded.usd
+        """, [day, key, model, input, output, cacheRead, cacheWrite, usd])
     }
 
     public func spendUSD(day: String, provider: String) throws -> Double {

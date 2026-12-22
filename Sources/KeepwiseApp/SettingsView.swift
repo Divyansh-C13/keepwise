@@ -19,12 +19,8 @@ struct SettingsView: View {
 /// Unified AI setup: shows only the chosen provider's controls, with zero Terminal steps and collapsible Advanced options.
 struct AIProviderSettings: View {
     @Environment(LibraryStore.self) private var store
-    @State private var hasClaudeKey = false
-    @State private var claudeKeyDraft = ""
-    @State private var claudeKeyStatus: String?
+    @Environment(\.openWindow) private var openWindow
     @State private var spentToday: Double?
-    @State private var testingClaude = false
-    @State private var claudeTestResult: String?
 
     @State private var newID = ""
     @State private var newLabel = ""
@@ -103,7 +99,7 @@ struct AIProviderSettings: View {
         }
         .formStyle(.grouped)
         .task {
-            await refreshClaudeState()
+            spentToday = await store.side.spendUSD(day: QuotaDay.today, provider: "claude")
             await refreshGeminiKeys()
         }
         .onChange(of: store.config.aiProvider) { try? store.config.save() }
@@ -141,61 +137,10 @@ struct AIProviderSettings: View {
 
     @ViewBuilder private var claudeSections: some View {
         @Bindable var store = store
-        Section {
-            ViewThatFits(in: .horizontal) {
-                HStack {
-                    Image(systemName: hasClaudeKey ? "checkmark.seal.fill" : "key.slash")
-                        .foregroundStyle(hasClaudeKey ? Theme.leaf : Theme.marigold)
-                    Text(hasClaudeKey ? "Claude key saved securely in Keychain" : "No Claude key saved yet")
-                    Spacer()
-                    if hasClaudeKey {
-                        Button("Remove Key", role: .destructive) { removeClaudeKey() }
-                    }
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Image(systemName: hasClaudeKey ? "checkmark.seal.fill" : "key.slash")
-                            .foregroundStyle(hasClaudeKey ? Theme.leaf : Theme.marigold)
-                        Text(hasClaudeKey ? "Claude key saved securely in Keychain" : "No Claude key saved yet")
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if hasClaudeKey {
-                        Button("Remove Key", role: .destructive) { removeClaudeKey() }
-                    }
-                }
-            }
-            HStack(spacing: 8) {
-                SecureField(hasClaudeKey ? "Replace saved key…" : "Paste your Claude API key (sk-ant-…)", text: $claudeKeyDraft)
-                    .textFieldStyle(.roundedBorder)
-                Button("Save Key") { saveClaudeKey() }
-                    .disabled(claudeKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).count < 20)
-            }
-            ViewThatFits(in: .horizontal) {
-                HStack {
-                    Link("Get a key in Claude Console ↗", destination: URL(string: "https://platform.claude.com/settings/keys")!)
-                        .font(.system(size: Theme.sz(12)))
-                    Spacer()
-                    if let claudeKeyStatus {
-                        Text(claudeKeyStatus).font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
-                    }
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Link("Get a key in Claude Console ↗", destination: URL(string: "https://platform.claude.com/settings/keys")!)
-                        .font(.system(size: Theme.sz(12)))
-                    if let claudeKeyStatus {
-                        Text(claudeKeyStatus).font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
-                    }
-                }
-            }
-        } header: {
-            Text("Claude API key")
-        } footer: {
-            Text("Your key is stored only in macOS Keychain on this Mac and never written to plain text files.")
-                .font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
-        }
+        ClaudeKeysSection()
 
         Section("Claude model") {
-            ForEach(ClaudeModels.catalog) { m in
+            ForEach(ClaudeModels.offered(selected: store.config.claudeModel)) { m in
                 let selected = store.config.claudeModel == m.id
                 Button {
                     store.config.claudeModel = m.id
@@ -214,7 +159,7 @@ struct AIProviderSettings: View {
                                             .background(Theme.indigo.opacity(0.14), in: Capsule()).foregroundStyle(Theme.indigo)
                                     }
                                     Spacer()
-                                    Text(String(format: "$%g / $%g per M", m.input, m.output))
+                                    Text(String(format: "$%g in, $%g out per million tokens", m.input, m.output))
                                         .font(.system(size: Theme.sz(11)).monospacedDigit()).foregroundStyle(.secondary)
                                 }
                                 VStack(alignment: .leading, spacing: 3) {
@@ -226,7 +171,7 @@ struct AIProviderSettings: View {
                                                 .background(Theme.indigo.opacity(0.14), in: Capsule()).foregroundStyle(Theme.indigo)
                                         }
                                     }
-                                    Text(String(format: "$%g / $%g per M", m.input, m.output))
+                                    Text(String(format: "$%g in, $%g out per million tokens", m.input, m.output))
                                         .font(.system(size: Theme.sz(11)).monospacedDigit()).foregroundStyle(.secondary)
                                 }
                             }
@@ -250,21 +195,18 @@ struct AIProviderSettings: View {
                     .accessibilityLabel("Daily spending limit")
                     .multilineTextAlignment(.trailing).frame(minWidth: 90, maxWidth: Theme.sz(110))
             }
-            LabeledContent("Spent today") {
-                Text(spentToday.map { String(format: "$%.2f", $0) } ?? "…").monospacedDigit()
-            }
-            FlowLayout(spacing: 10) {
-                Button(testingClaude ? "Testing…" : "Test Key") { runClaudeTest() }
-                    .disabled(!hasClaudeKey || testingClaude)
-                if let claudeTestResult {
-                    Text(claudeTestResult).font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+            LabeledContent("Used today") {
+                HStack(spacing: 10) {
+                    Text(spentToday.map(\.usdText) ?? "…").monospacedDigit()
+                    Button("See AI Usage…") { openWindow(id: "usage") }
                 }
             }
         } header: {
-            Text("Spending & connection test")
+            Text("Spending")
         } footer: {
-            Text("Analysis stops automatically for the day once the limit is reached (0 = no limit). Test Key sends one tiny grey square (~1¢) to verify your key and model.")
+            Text(store.config.claudeDailyBudget > 0
+                 ? "Checking stops for the day when all your keys together reach this limit. It starts again at \(QuotaDay.nextReset.formatted(date: .omitted, time: .shortened))."
+                 : "0 means no limit: checking never stops by itself. Set an amount to be safe.")
                 .font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
         }
     }
@@ -356,61 +298,6 @@ struct AIProviderSettings: View {
                     }
                 }
             }
-        }
-    }
-
-    private func refreshClaudeState() async {
-        hasClaudeKey = await Task.detached(priority: .userInitiated) { KeyStore.anthropicKey != nil }.value
-        spentToday = await store.reader.spendUSD(day: QuotaDay.today, provider: "claude")
-    }
-
-    private func saveClaudeKey() {
-        let key = claudeKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { return }
-        claudeKeyStatus = "Saving…"
-        Task {
-            let ok = await Task.detached(priority: .userInitiated) {
-                KeyStore.save(key, for: "default", service: KeyStore.anthropicService)
-            }.value
-            if ok {
-                claudeKeyDraft = ""
-                hasClaudeKey = true
-                claudeKeyStatus = "Saved to Keychain."
-            } else {
-                claudeKeyStatus = "Couldn't save to Keychain."
-            }
-        }
-    }
-
-    private func removeClaudeKey() {
-        Task {
-            await Task.detached(priority: .userInitiated) {
-                KeyStore.delete("default", service: KeyStore.anthropicService)
-            }.value
-            hasClaudeKey = false
-            claudeKeyStatus = "Key removed."
-        }
-    }
-
-    private func runClaudeTest() {
-        testingClaude = true; claudeTestResult = nil
-        let model = store.config.claudeModel, effort = store.config.claudeEffort
-        Task {
-            let key = await Task.detached(priority: .userInitiated) { KeyStore.anthropicKey }.value
-            guard let key else { hasClaudeKey = false; testingClaude = false; claudeTestResult = "No key saved."; return }
-            let msg: String = await Task.detached {
-                do {
-                    let r = try await ClaudeClient().selfTest(model: model, key: key, effort: effort)
-                    let usd = ClaudeModels.cost(model: r.model, input: r.usage.input, output: r.usage.output,
-                                                cacheRead: r.usage.cacheRead, cacheWrite: r.usage.cacheWrite)
-                    try? Database().addSpend(day: QuotaDay.today, provider: "claude", model: r.model, input: r.usage.input,
-                                             output: r.usage.output, cacheRead: r.usage.cacheRead,
-                                             cacheWrite: r.usage.cacheWrite, usd: usd)
-                    return String(format: "Connected! %@ responded (cost $%.4f).", r.model.friendlyModel, usd)
-                } catch { return "Test failed: \(error.localizedDescription)" }
-            }.value
-            claudeTestResult = msg; testingClaude = false
-            spentToday = await store.reader.spendUSD(day: QuotaDay.today, provider: "claude")
         }
     }
 

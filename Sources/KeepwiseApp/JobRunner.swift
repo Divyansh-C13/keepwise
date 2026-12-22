@@ -178,7 +178,7 @@ final class JobRunner {
             do {
                 // Verify an API key exists BEFORE scanning thousands of rows for eligibility.
                 let hasKey = await Task.detached(priority: .userInitiated) {
-                    if config.aiProvider == .claude { return KeyStore.anthropicKey != nil }
+                    if config.aiProvider == .claude { return !config.readyClaudeKeys().isEmpty }
                     return config.accounts.contains { $0.enabled && KeyStore.key(for: $0.id) != nil }
                 }.value
                 try Task.checkCancellation()

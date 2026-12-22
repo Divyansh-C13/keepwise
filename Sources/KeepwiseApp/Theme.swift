@@ -53,6 +53,12 @@ enum Theme {
     static let mauve    = dynamic(light: rgb(0x6B4794), dark: rgb(0xBE9EE2), highContrastLight: rgb(0x523278), highContrastDark: rgb(0xD5BDF0))
     static let whatsapp = dynamic(light: rgb(0x146E46), dark: rgb(0x54CF96), highContrastLight: rgb(0x0D5434), highContrastDark: rgb(0x78E6B2))
 
+    /// Chart colours, in this order and never cycled. Checked for colour-blind separation between neighbours and for
+    /// contrast on `panel` in both appearances; charts using them also have a legend and a table.
+    static let series: [Color] = [(0x257DE0, 0x338CED), (0xF47230, 0xE76624), (0x00B894, 0x00A888), (0xF2A600, 0xD28E05), (0xEE7FAC, 0xE24D8B), (0x008A17, 0x0AAC23)]
+        .map { dynamic(light: rgb($0.0), dark: rgb($0.1)) }
+    static let seriesOther = dynamic(light: rgb(0x8A8D94), dark: rgb(0x85888F))
+
     /// The "lightbox" surface behind photos: slightly cooler than the window.
     static let lightbox = dynamic(light: rgb(0xEEF0F4), dark: rgb(0x16171B))
     static let panel    = dynamic(light: rgb(0xFFFFFF), dark: rgb(0x1F2025))

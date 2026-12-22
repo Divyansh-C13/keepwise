@@ -39,6 +39,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.photography</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>CFBundleDocumentTypes</key><array><dict>
+    <key>CFBundleTypeName</key><string>Folder</string>
+    <key>CFBundleTypeRole</key><string>Viewer</string>
+    <key>LSHandlerRank</key><string>None</string>
+    <key>LSItemContentTypes</key><array><string>public.folder</string><string>public.volume</string></array>
+  </dict></array>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSLocationUsageDescription</key><string>Keepwise turns photo GPS coordinates into place names.</string>
   <key>NSDesktopFolderUsageDescription</key><string>Keepwise reads folders you choose on your Desktop to organise photos and files.</string>

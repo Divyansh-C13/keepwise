@@ -226,10 +226,16 @@ case "quota":
         let rows30 = (try? db.spendRows(since: monthAgo)) ?? []
         let spent30 = rows30.reduce(0.0) { $0 + (($1["usd"] as? Double) ?? 0) }
         print("Active AI provider: \(config.aiProvider.rawValue)")
-        print("Claude: model \(config.claudeModel), effort \(config.claudeEffort), key \(KeyStore.anthropicKey != nil ? "in Keychain" : "not set")")
+        let claudeKeys = config.readyClaudeKeys().map(\.key)
+        print("Claude: model \(config.claudeModel), effort \(config.claudeEffort), \(claudeKeys.isEmpty ? "no key set" : "keys: " + claudeKeys.map(\.label).joined(separator: ", "))")
         print(String(format: "  budget %@/day  spent today $%.4f  last 30 days $%.4f",
                      config.claudeDailyBudget > 0 ? String(format: "$%.2f", config.claudeDailyBudget) : "unlimited",
                      spentToday, spent30))
+        if claudeKeys.count > 1, let byKey = try? db.claudeSpentToday() {
+            for k in claudeKeys {
+                print(String(format: "  %@: spent today $%.4f%@", k.label, byKey[k.id] ?? 0, k.dailyLimit.map { String(format: " of $%.2f", $0) } ?? ""))
+            }
+        }
         print("\nGemini quota day \(QuotaDay.today) (resets midnight Pacific). Accounts with keys: \(await q.accountIDs.joined(separator: ", "))")
         print("model".padding(toLength: 26, withPad: " ", startingAt: 0) + "account  used/day      tokens")
         for s in await q.snapshot() where s.requestsToday > 0 || config.describeChain.contains(s.model) || s.model == config.decisionModel {

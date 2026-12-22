@@ -91,12 +91,17 @@ public struct AppConfig: Codable, Sendable {
         get { aiProviderSetting.flatMap(AIProvider.init(rawValue:)) ?? .gemini }
         set { aiProviderSetting = newValue == .gemini ? nil : newValue.rawValue }
     }
-    /// Claude model id (see ClaudeModels.catalog). Nil: claude-opus-5-5.
+    /// Claude model id (see ClaudeModels.catalog). Nil: ClaudeModels.defaultModel.
     public var claudeModelSetting: String?
     public var claudeModel: String {
         get { claudeModelSetting ?? ClaudeModels.defaultModel }
         set { claudeModelSetting = newValue == ClaudeModels.defaultModel ? nil : newValue }
     }
+    /// Claude keys added in Settings (names and limits only; see ClaudeKeys.swift). Nil: just the first one.
+    public var claudeKeysSetting: [ClaudeKey]?
+    public var claudeShareKeysSetting: Bool?
+    /// Names of keys you removed, so past use still says whose it was.
+    public var claudeRemovedKeys: [String: String]?
     /// Claude effort: low (default, enough for sorting), medium or high.
     public var claudeEffortSetting: String?
     public var claudeEffort: String {
@@ -261,10 +266,9 @@ public enum KeyStore {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var cache: [String: String] = [:]
 
-    /// Claude (Anthropic) keys: service "Keepwise.anthropic", account "default". Added only by the user with
-    /// scripts/add-claude-key.sh; Keepwise reads it and never writes, prints or logs it.
+    /// Claude (Anthropic) keys: service "Keepwise.anthropic", account = ClaudeKey.id. Added in Settings or with
+    /// scripts/add-claude-key.sh, and never printed or logged.
     public static let anthropicService = "Keepwise.anthropic"
-    public static var anthropicKey: String? { key(for: "default", service: anthropicService) }
 
     public static func key(for account: String, service: String = KeyStore.service) -> String? {
         lock.lock(); defer { lock.unlock() }
