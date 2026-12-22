@@ -12,7 +12,7 @@ import KeepwiseCore
 //   keepwise dupes [--db FILE] [--threshold 0.4]
 //   keepwise stats [--db FILE]
 //   keepwise show <file> [--db FILE]
-//   keepwise export <out.json> [--overwrite] [--include-private] [--db FILE]
+//   keepwise export <out.json | out.csv> [--overwrite] [--include-private] [--db FILE]
 //   keepwise folder reviewed|unreviewed <path> [--keep-rest]
 //   keepwise rank [--by priority|relevance|keep|size] [--asc] [--limit N] [--verdict X]
 //   keepwise queue [--limit N]            review queue grouped into clusters
@@ -44,10 +44,41 @@ func confirmOrFail(_ prompt: String, assumeYes: Bool) {
 }
 
 let dbURL = option("--db").map { URL(fileURLWithPath: expand($0)) } ?? Keepwise.defaultDatabaseURL
-guard let command = args.first else {
-    print("usage: keepwise scan|analyze|quota|move|undo|reconnect|places|dupes|people|person|face-embed|face-eval|folders|folder|journal|maintenance|recheck|privacy-check|tag|untag|protect|unprotect|verdict|stats|show|search|export|rank|queue|safe-to-clear|expiring|suggest|score|rescore|score-check|score-plan|chapters …  (db: \(Keepwise.defaultDatabaseURL.path))")
-    exit(0)
-}
+let helpText = """
+Keepwise on the command line. It shares its library with the app and never changes or deletes your files;
+"move" puts files in a folder you choose, and "undo" brings them back.
+
+Start
+  scan <folder>                    read a folder or drive into the library
+  stats                            what the library holds
+  search <words>                   find files
+  show <file>                      everything known about one file
+
+Clean up
+  safe-to-clear [--paths]          files that look ready to go, by reason
+  dupes                            exact copies and similar shots
+  verdict <choice> <file>…         keep, review, junk, document or clear
+  move --to <folder> [<file>…]     move files (or --verdict junk) to a folder, after asking
+  undo <log file>                  put a move back
+
+People, places, folders
+  people, person, places, tag, untag, protect, unprotect
+  folders, folder reviewed <path>, reconnect </Volumes/Drive>
+
+AI (optional, uses your own keys; asks before anything is sent)
+  analyze [--limit N]              describe files and suggest what to do
+  usage                            what Claude has cost, by day and key
+  quota                            what is left of today's Gemini allowance
+
+More
+  export <file.json | file.csv>    write the library to a file, private items left out
+  rank, queue, expiring, suggest, chapters, recheck, maintenance, journal, privacy-check
+
+Add --db <file> to use another library. Run a command without its arguments to see how it is used.
+Library: \(dbURL.path)
+"""
+if args.isEmpty || args[0] == "help" || args.contains("--help") || args.contains("-h") { print(helpText); exit(0) }
+let command = args[0]
 args.removeFirst()
 
 let db: Database
@@ -159,7 +190,7 @@ case "show":
 case "export":
     let overwrite = flag("--overwrite")
     let includePrivate = flag("--include-private")
-    guard let out = args.first else { fail("usage: keepwise export <out.json> [--overwrite] [--include-private]") }
+    guard let out = args.first else { fail("usage: keepwise export <file.json | file.csv> [--overwrite] [--include-private]") }
     let outPath = expand(out)
     if FileManager.default.fileExists(atPath: outPath), !overwrite {
         fail("file already exists: \(outPath) (pass --overwrite to replace it)")
@@ -170,7 +201,8 @@ case "export":
         let excluded = all.count - recs.count
         let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys]; e.dateEncodingStrategy = .iso8601
         let writeOpts: Data.WritingOptions = overwrite ? .atomic : .withoutOverwriting
-        try e.encode(recs).write(to: URL(fileURLWithPath: outPath), options: writeOpts)
+        let asCSV = (outPath as NSString).pathExtension.lowercased() == "csv"
+        try (asCSV ? Data(LibraryActions.csv(recs, includePrivate: includePrivate).utf8) : e.encode(recs)).write(to: URL(fileURLWithPath: outPath), options: writeOpts)
         let note = excluded > 0 ? " (\(excluded) private item\(excluded == 1 ? "" : "s") omitted; pass --include-private to include)" : ""
         print("exported \(recs.count) records to \(outPath)\(note)")
     } catch { fail("\(error)") }
@@ -820,5 +852,5 @@ case "rank", "queue", "safe-to-clear", "expiring", "suggest", "score-check", "sc
     } catch { fail("\(error)") }
 
 default:
-    fail("unknown command \(command)")
+    fail("Unknown command: \(command). Run \"keepwise help\" to see them all.")
 }
