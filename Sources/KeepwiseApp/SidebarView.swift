@@ -268,7 +268,7 @@ struct SidebarView: View {
 
     private func label(_ title: String, icon: String, count: Int?, tint: Color = .secondary, bytes: Int64? = nil) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: icon).foregroundStyle(tint).frame(width: Theme.sz(18)).accessibilityHidden(true)
+            RowIcon(name: icon, tint: tint)
             // The font sits on the text itself: macOS gives a sidebar row's plain text its own size.
             Text(title).font(.system(size: Theme.sz(13))).lineLimit(2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
@@ -468,4 +468,15 @@ struct SidebarHeader: View {
     let title: String
     init(_ title: String) { self.title = title }
     var body: some View { Text(title).font(.system(size: Theme.sz(11), weight: .semibold)) }
+}
+
+/// A sidebar icon: white on the blue of the chosen row, where a dark tint would disappear.
+private struct RowIcon: View {
+    @Environment(\.backgroundProminence) private var prominence
+    let name: String
+    let tint: Color
+    var body: some View {
+        Image(systemName: name).foregroundStyle(prominence == .increased ? Color.white : tint)
+            .frame(width: Theme.sz(18)).accessibilityHidden(true)
+    }
 }

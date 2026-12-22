@@ -150,7 +150,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Keepwise is still working"
-        alert.informativeText = "“\(jobs.title)” is still running. Stopping now may leave an external move or check unfinished."
+        alert.informativeText = "\(jobs.title) isn’t finished. If you stop now, what is done so far is kept, and you can start it again later."
         alert.addButton(withTitle: "Keep Working")
         alert.addButton(withTitle: "Stop and Quit")
         if alert.runModal() == .alertSecondButtonReturn {
