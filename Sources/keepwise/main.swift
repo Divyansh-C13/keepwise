@@ -423,7 +423,7 @@ case "folder":
             var kept = 0
             if keepRest {
                 let (c, cArgs) = FolderScope.condition(path)
-                let paths = try db.query("SELECT path FROM listing WHERE \(c) AND verdict='review' AND user_verdict IS NULL AND moved_to IS NULL AND missing IS NULL", cArgs)
+                let paths = try db.query("SELECT path FROM listing WHERE \(c) AND \(ScoreSQL.keepRest)", cArgs)
                     .compactMap { $0["path"] as? String }
                 for p in paths { _ = try Learning.setVerdict(db: db, path: p, verdict: .keep) }
                 kept = paths.count

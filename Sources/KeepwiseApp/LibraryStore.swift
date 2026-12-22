@@ -145,7 +145,7 @@ enum LibraryFilter: Codable, Hashable, Sendable {
                               ["%,\(p.lowercased()),%", "%,\(p.lowercased()),%"])
         case .personCluster(let id, _): ("sha256 IN (SELECT sha256 FROM main.faces WHERE person_id=? AND status IN ('confirmed','seed','auto','cluster'))", [id])
         case .folder(let f): ("folder=?", [f])
-        case .issue(let i): ("(','||issues||',') LIKE ? AND \(Self.inPlace)", ["%,\(i.rawValue),%"])
+        case .issue(let i): ("(','||issues||',') LIKE ? AND \(ScoreSQL.openIssue)", ["%,\(i.rawValue),%"])
         case .protected: ("protected=1", [])
         case .tag(let t): ("(','||REPLACE(LOWER(tags),', ',',')||',') LIKE ?", ["%,\(t.lowercased()),%"])
         case .toConfirm: ("people_suggested IS NOT NULL", [])
@@ -687,20 +687,34 @@ final class LibraryStore {
             return
         }
         Task {
+            var kept: (old: [String: Verdict?], token: UUID?, manager: UndoManager?)?
             do {
                 if keepRest {
                     let paths = try await reader.undecidedReview(in: folder, excluding: hidden)
                     guard Set(hidden) == Set(hiddenFolders).union(offlineDrives), !Task.isCancelled else { return }
                     if !paths.isEmpty {
                         let old = try await writer.restore(Dictionary(uniqueKeysWithValues: paths.map { ($0, Verdict.keep as Verdict?) }), preservingChoices: true)
-                        registerUndo(restoring: old, redo: old.mapValues { _ in Verdict.keep }, name: "Keep undecided files", manager: undoManager)
+                        let um = undoManager
+                        kept = (old, registerUndo(restoring: old, redo: old.mapValues { _ in Verdict.keep }, name: "Keep the Rest", manager: um), um)
                     }
                 }
-                let (n, reviews) = try await writer.markFolderReviewed(folder, hiding: hidden)
+                let (n, reviews, before) = try await writer.markFolderReviewed(folder, hiding: hidden)
                 folderReviews = reviews
-                toast = Toast(text: n > 1 ? "Marked \((folder as NSString).lastPathComponent) and \(n - 1) subfolders reviewed"
-                                       : "Marked \((folder as NSString).lastPathComponent) reviewed")
+                let name = (folder as NSString).lastPathComponent
+                let text = n > 1 ? "\(name) and \((n - 1).formatted()) \(n == 2 ? "subfolder" : "subfolders") marked reviewed" : "\(name) marked reviewed"
+                showToast(kept.map { "Kept \($0.old.count.fileCountText). \(text)" } ?? text, action: "Undo") { [weak self] in
+                    if let kept { self?.performToastUndo(old: kept.old, token: kept.token, manager: kept.manager) }
+                    self?.putBack(before, in: folder)
+                }
             } catch { lastError = "\(error)" }
+            reload(countsToo: false)
+            refreshCounts()
+        }
+    }
+
+    private func putBack(_ marks: [FolderMark], in folder: String) {
+        Task {
+            do { folderReviews = try await writer.putBack(marks, in: folder) } catch { lastError = "\(error)" }
             reload(countsToo: false)
             refreshCounts()
         }

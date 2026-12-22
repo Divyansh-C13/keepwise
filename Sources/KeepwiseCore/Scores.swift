@@ -451,6 +451,10 @@ public enum ScoreSQL {
     /// "To Review": files that need a decision, being the ones with no suggestion, an unsure one or a cleanup one.
     /// Exact copies have their own page, and a suggested Keep or Document needs nothing from anyone.
     public static let homeReview = "user_verdict IS NULL AND (verdict IS NULL OR verdict IN ('review','junk')) AND \(live)"
+    /// What "Keep the rest" of a folder keeps: everything in To Review except what is suggested for cleanup.
+    public static let keepRest = "user_verdict IS NULL AND (verdict IS NULL OR verdict='review') AND \(live)"
+    /// Problems worth pointing out: not in a file you chose to keep, nor in one that is gone.
+    public static let openIssue = "missing IS NULL AND moved_to IS NULL AND user_verdict IS NOT 'keep'"
     /// "Decide Later": looked at, put off, still in place.
     public static let postponed = "user_verdict='review' AND \(live)"
     /// Kept photos and videos left out of an export because they are private.

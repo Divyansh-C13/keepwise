@@ -57,6 +57,40 @@ func polishChecks() async throws {
     undoStepChecks()
     unplayableVideoChecks()
     reviewPlaceChecks()
+    keepRestChecks()
+}
+
+/// A folder's "to review" is the To Review list's own rule, and Undo puts older review marks back.
+private func keepRestChecks() {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("kw-rest-\(UUID().uuidString)")
+    try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let db = try! Database(url: dir.appendingPathComponent("l.sqlite"))
+    for (name, verdict) in [("none", nil), ("unsure", .review), ("blurry", .junk), ("good", .keep)] as [(String, Verdict?)] {
+        var r = MediaRecord(file: URL(fileURLWithPath: "/p/sub/\(name).jpg"), kind: .photo, digest: name, size: 9)
+        r.autoVerdict = verdict
+        try! db.upsert(r, featurePrint: nil)
+    }
+    func count(_ rule: String) -> Int { try! db.query("SELECT path FROM media WHERE \(rule)").count }
+    check(count(ScoreSQL.homeReview) == 3)
+    check(count(ScoreSQL.keepRest) == 2)   // not the one suggested for cleanup
+    check(try! db.query("SELECT path FROM media ORDER BY path").compactMap { try! db.record(path: $0["path"] as! String) }.filter(\.isUndecided).count == 2)
+    check(try! db.folderStats().first?.toDecide == 3)
+
+    let blurry = try! db.query("SELECT path FROM media WHERE verdict='junk'").first!["path"] as! String
+    check(count("path='\(blurry)' AND \(ScoreSQL.openIssue)") == 1)
+    _ = try! db.saveReviewedChoice(path: blurry, digest: "blurry", expected: nil, choice: .keep, together: false)
+    check(count("path='\(blurry)' AND \(ScoreSQL.openIssue)") == 0)   // kept: no longer a cleanup suggestion
+
+    try! db.markFolderReviewed("/p/sub")
+    let before = try! db.folderMarks("/p")
+    check(before.count == 1)
+    try! db.unmarkFolderReviewed("/p")
+    try! db.markFolderReviewed("/p")
+    try! db.putBack(before, in: "/p")
+    check(try! db.folderReviews().keys.sorted() == ["/p/sub"])
+    try! db.putBack([], in: "/p")
+    check(try! db.folderReviews().isEmpty)
 }
 
 /// Taking a choice back puts the file where it was in To Review, and a batch near the end carries on from the top.

@@ -15,7 +15,7 @@ public struct FolderStat: Sendable, Equatable {
     public var path: String
     public var files: Int
     public var bytes: Int64
-    /// Suggestions left to check: marked review, cleanup or copy, not yet decided by you, still in place.
+    /// Files in this folder that To Review lists.
     public var toDecide: Int
     /// Scanned after this folder was marked reviewed.
     public var newSinceReview: Int
@@ -67,6 +67,9 @@ public enum FolderScope {
     }
 }
 
+/// One saved review mark, as it is in the library.
+package struct FolderMark: Sendable { let path: String, reviewedAt: String, files: Int64, time: Double? }
+
 extension Database {
     public func folderReviews() throws -> [String: FolderReview] {
         var out: [String: FolderReview] = [:]
@@ -85,7 +88,7 @@ extension Database {
             """).compactMap { r in (r["path"] as? String).map { ($0, Int(r["n"] as? Int64 ?? 0)) } }, uniquingKeysWith: { a, _ in a })
         return try query("""
             SELECT folder AS path, COUNT(*) AS n, SUM(size_bytes) AS b,
-                   SUM(verdict IN ('review','junk','duplicate') AND user_verdict IS NULL) AS todo
+                   SUM(\(ScoreSQL.homeReview)) AS todo
             FROM \(wholeListing) WHERE folder IS NOT NULL AND (missing IS NULL OR missing = 0) AND moved_to IS NULL
             GROUP BY folder ORDER BY folder
             """).compactMap { r in
@@ -109,6 +112,25 @@ extension Database {
             }
         }
         return rows.count
+    }
+
+    /// The review marks of `folder` and its subfolders, so that Undo can put them back exactly.
+    package func folderMarks(_ folder: String) throws -> [FolderMark] {
+        let (c, a) = FolderScope.condition(folder, column: "path")
+        return try query("SELECT path, reviewed_at, files, review_time FROM folder_reviews WHERE \(c)", a).compactMap { r in
+            guard let p = r["path"] as? String else { return nil }
+            return FolderMark(path: p, reviewedAt: r["reviewed_at"] as? String ?? "", files: r["files"] as? Int64 ?? 0, time: r["review_time"] as? Double)
+        }
+    }
+
+    package func putBack(_ marks: [FolderMark], in folder: String) throws {
+        let (c, a) = FolderScope.condition(folder, column: "path")
+        try transaction {
+            try run("DELETE FROM folder_reviews WHERE \(c)", a)
+            for m in marks {
+                try run("INSERT OR REPLACE INTO folder_reviews(path, reviewed_at, files, review_time) VALUES(?,?,?,?)", [m.path, m.reviewedAt, m.files, m.time])
+            }
+        }
     }
 
     /// Un-marks `folder`, its subfolders, and the folders above it (they're no longer fully reviewed).

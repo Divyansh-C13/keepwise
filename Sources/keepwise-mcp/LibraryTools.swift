@@ -340,7 +340,7 @@ func call(_ name: String, _ a: Object, progress: RequestProgress) async throws -
         var kept = 0
         if a["keep_rest"] as? Bool == true {
             let (c, args) = FolderScope.condition(f)
-            let paths = try db.query("SELECT path FROM listing WHERE \(c) AND verdict='review' AND user_verdict IS NULL AND moved_to IS NULL AND missing IS NULL", args)
+            let paths = try db.query("SELECT path FROM listing WHERE \(c) AND \(ScoreSQL.keepRest)", args)
                 .compactMap { $0["path"] as? String }
             kept = try choose(.keep, paths: paths, db: db, progress: progress, undecidedOnly: true)
             if kept > 0 { try Rules.reapply(db: db, config: AppConfig.load(), paths: paths) }
@@ -502,7 +502,7 @@ private func choose(_ choice: Verdict?, paths: [String], db: Database, progress:
         for (index, path) in paths.enumerated() {
             try Task.checkCancellation()
             guard seen.insert(path).inserted, var r = try db.record(path: path) else { continue }
-            if undecidedOnly && (r.userVerdict != nil || r.effectiveVerdict != .review || !r.availableForReview) { continue }
+            if undecidedOnly && !(r.isUndecided && r.availableForReview) { continue }
             try db.logChoice(r, choice)
             changes.append((r, choice))
             r.userVerdict = choice

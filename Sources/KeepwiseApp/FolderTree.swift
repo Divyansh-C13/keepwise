@@ -254,7 +254,7 @@ struct FolderRow: View {
             .buttonStyle(.plain)
             .opacity(tick == .off ? 0.45 : 1)
             .help(helpText)
-            .accessibilityLabel("\(node.label), \(node.files.fileCountText)\(node.isReviewed ? ", reviewed" : "")\(node.toDecide > 0 ? ", \(node.toDecide) suggestions to check" : "")")
+            .accessibilityLabel("\(node.label), \(node.files.fileCountText)\(node.isReviewed ? ", reviewed" : "")\(node.toDecide > 0 ? ", \(node.toDecide.formatted()) to review" : "")")
             .accessibilityHint("Shows only this folder")
         }
         .contextMenu {
@@ -347,7 +347,7 @@ struct FolderRow: View {
 
     private var helpText: String {
         var s = node.path + "\n\(node.files.fileCountText)"
-        if node.toDecide > 0 { s += ", \(node.toDecide) with a suggestion to check" }
+        if node.toDecide > 0 { s += ", \(node.toDecide.formatted()) to review" }
         if node.isReviewed, let d = node.lastReviewed { s += "\nReviewed \(FolderScopeBanner.day(d))" }
         else if node.isPartlyReviewed { s += "\n\(node.reviewedFolders) of \(node.folders) folders reviewed" }
         if node.newSinceReview > 0 { s += "\n\(node.newSinceReview) new since you reviewed it" }
@@ -394,11 +394,11 @@ struct FolderScopeBanner: View {
             .background((reviewed ? Theme.leaf : Theme.indigo).opacity(0.10))
             .overlay(alignment: .bottom) { Rectangle().fill(Theme.hairline).frame(height: 1) }
             .confirmationDialog(dialogTitle(node), isPresented: $confirming) {
-                Button("Mark Reviewed and Keep Undecided Review Items") { store.markFolderReviewed(scope, keepRest: true) }
-                Button("Mark Reviewed, Leave Suggestions As They Are") { store.markFolderReviewed(scope, keepRest: false) }
+                Button("Keep the Rest and Mark Reviewed") { store.markFolderReviewed(scope, keepRest: true) }
+                Button("Only Mark Reviewed") { store.markFolderReviewed(scope, keepRest: false) }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Only ticked, connected folders are included. The first option keeps undecided review suggestions. Existing choices and cleanup suggestions stay unchanged. Nothing moves.")
+                Text("Keep the rest if you’re happy with this folder: anything suggested for cleanup stays suggested, and your own choices don’t change. No files move.")
             }
         }
     }
@@ -493,15 +493,15 @@ struct FolderScopeBanner: View {
     }
 
     private func dialogTitle(_ n: FolderNode?) -> String {
-        "\((n?.toDecide ?? 0).fileCountText) in this folder \(n?.toDecide == 1 ? "has" : "have") a suggestion you haven't checked"
+        "\((n?.toDecide ?? 0).fileCountText) in “\(n?.label ?? "this folder")” \(n?.toDecide == 1 ? "is" : "are") still to review"
     }
 
     private func subtitle(_ n: FolderNode?, reviewed: Bool) -> String {
         guard let n else { return "Folder" }
         var parts = [n.files.fileCountText, n.bytes.bytesText]
         if reviewed, let d = n.lastReviewed { parts.append("reviewed \(Self.day(d))") }
-        else if n.toDecide > 0 { parts.append("\(n.toDecide.formatted()) \(n.toDecide == 1 ? "suggestion" : "suggestions") to check") }
-        else { parts.append("no suggestions left to check") }
+        else if n.toDecide > 0 { parts.append("\(n.toDecide.formatted()) to review") }
+        else { parts.append("nothing left to review") }
         if n.isPartlyReviewed { parts.append("\(n.reviewedFolders) of \(n.folders) subfolders reviewed") }
         if n.newSinceReview > 0 { parts.append("\(n.newSinceReview) new since review") }
         return parts.joined(separator: " · ")
