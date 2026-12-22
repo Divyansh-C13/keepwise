@@ -1006,7 +1006,7 @@ struct MediaPane: View {
 struct PlayerView: NSViewRepresentable {
     let url: URL
     func makeNSView(context: Context) -> AVPlayerView {
-        let v = AVPlayerView()
+        let v = KeepwisePlayerView()
         v.controlsStyle = .inline
         v.videoGravity = .resizeAspect
         v.showsFullScreenToggleButton = true
@@ -1017,6 +1017,30 @@ struct PlayerView: NSViewRepresentable {
         if (v.player?.currentItem?.asset as? AVURLAsset)?.url != url { v.player?.pause(); v.player = AVPlayer(url: url) }
     }
     static func dismantleNSView(_ v: AVPlayerView, coordinator: ()) { v.player?.pause(); v.player = nil }
+}
+
+/// AVKit gives the keyboard to its own controls, where J, K and L rewind, pause and play. Those letters are Keep and
+/// Mark for Cleanup here, so letters and arrows go to Keepwise; Space still plays and pauses.
+private final class KeepwisePlayerView: AVPlayerView {
+    private var monitor: Any?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+        guard window != nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            MainActor.assumeIsolated { self?.letGo(before: event) }
+            return event
+        }
+    }
+
+    private func letGo(before event: NSEvent) {
+        guard let window, event.window === window, event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
+              let key = event.charactersIgnoringModifiers?.unicodeScalars.first,
+              CharacterSet.letters.contains(key) || (0xF700...0xF703).contains(key.value),   // the four arrow keys
+              let focused = window.firstResponder as? NSView, focused.isDescendant(of: self) else { return }
+        window.makeFirstResponder(nil)
+    }
 }
 
 /// Interactive single-page PDF viewer with Prev/Next page buttons for multi-page documents.

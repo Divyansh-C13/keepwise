@@ -40,7 +40,7 @@ struct ActivityView: View {
             .padding(24)
         }
         .background(Theme.panel)
-        .tint(Theme.indigo)
+        .appTint()
         .task(id: store.facetsVersion) {
             if !jobs.running { await refreshBatches() }
         }
@@ -69,7 +69,7 @@ struct ActivityView: View {
                 Text("Recovery").tag("recovery")
                 Text("Recently Changed").tag("recent")
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.segmented).tint(Theme.indigoFill)
             .labelsHidden()
             .fixedSize()
         }

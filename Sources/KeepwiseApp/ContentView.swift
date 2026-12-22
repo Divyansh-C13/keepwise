@@ -190,7 +190,7 @@ struct ContentView: View {
         }
         // Home and People have nothing to search in: a word left in the box there would look like a broken search.
         .onChange(of: store.filter) { if isPage, !store.search.isEmpty { store.search = "" } }
-        .tint(Theme.indigo)
+        .appTint()
         .toolbar { toolbar }
         .toolbar(removing: .title)   // the sidebar says where you are; the buttons need the room
         .onGeometryChange(for: Bool.self) { $0.size.width >= 1000 } action: { roomy = $0 }

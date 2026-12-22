@@ -21,7 +21,7 @@ struct SettingsView: View {
             ScanKindsSettings().tabItem { Label("File Types", systemImage: "doc.on.doc") }.tag(SettingsTab.files)
             AboutSettings().tabItem { Label("Library & Backups", systemImage: "externaldrive") }.tag(SettingsTab.library)
         }
-        .tint(Theme.indigo)
+        .appTint()
     }
 }
 
@@ -47,7 +47,7 @@ struct AIProviderSettings: View {
                 Picker("AI service", selection: $store.config.aiProvider) {
                     ForEach(AIProvider.allCases, id: \.self) { Text($0.name).tag($0) }
                 }
-                .pickerStyle(.segmented)
+                .pickerStyle(.segmented).tint(Theme.indigoFill)
             } header: {
                 Text("Optional cloud AI")
             } footer: {

@@ -28,7 +28,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Moving a whole list leaves out files Keepwise suggests keeping.
 - Each choice is its own Undo step.
 - Videos macOS can't play (MKV, WMV, WebM and others) say so and offer to open in another app, instead of a blank tile and a warning that could never be cleared.
-- White text on main buttons, tags and badges is readable in Dark Mode.
+- The K and J keys work on videos in Review; macOS's player used to take them.
+- White text on main buttons, tags, badges and ticks is readable in Dark Mode.
 
 ## [0.1.0] - 2026-12-19
 
