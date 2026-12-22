@@ -65,7 +65,7 @@ struct AIProviderSettings: View {
             }
 
             Section {
-                DisclosureGroup(store.config.localOnly ? "Advanced sorting thresholds" : "Advanced sorting thresholds & speed", isExpanded: $showAdvanced) {
+                DisclosureGroup(isExpanded: $showAdvanced) {
                     Slider(value: $store.config.keepThreshold, in: 0.05...0.95, step: 0.05) {
                         Text("Keep when score ≥ \(Int((store.config.keepThreshold * 100).rounded()))%")
                     }
@@ -101,6 +101,10 @@ struct AIProviderSettings: View {
                             }
                         }
                     }
+                } label: {
+                    Text(store.config.localOnly ? "Advanced sorting thresholds" : "Advanced sorting thresholds & speed")
+                        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                        .onTapGesture { withAnimation { showAdvanced.toggle() } }
                 }
             }
         }

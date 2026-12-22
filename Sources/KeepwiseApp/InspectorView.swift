@@ -11,7 +11,7 @@ struct InspectorView: View {
         let _ = store.revision
         Group {
             if let r = store.selectedRecord {
-                RecordDetail(record: r)
+                RecordDetail(record: r).opensFromTitle()
                     // Key strictly by file path so changing a verdict never resets video/audio playback or scroll position.
                     .id(r.path)
             } else if store.selection.count > 1 {

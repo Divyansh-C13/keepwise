@@ -52,10 +52,7 @@ struct CleanupPreview: View {
                 if !split.skipped.isEmpty {
                     Section("Staying where they are (\(split.skipped.count.formatted()))") {
                         ForEach(split.skipped, id: \.path) { item in
-                            VStack(alignment: .leading, spacing: 2) {
-                                staticRow(item.path)
-                                Text(item.reason).font(.system(size: Theme.sz(11))).foregroundStyle(.secondary)
-                            }
+                            staticRow(item.path, item.reason)
                         }
                     }
                 }
@@ -158,11 +155,17 @@ struct CleanupPreview: View {
         }
     }
 
-    private func staticRow(_ path: String) -> some View {
+    /// The file, and why it stays (else where it is).
+    private func staticRow(_ path: String, _ reason: String? = nil) -> some View {
         HStack(spacing: 10) {
             CleanupRowThumb(path: path)
-            Text(path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
-                .lineLimit(1).truncationMode(.middle).help(path).textSelection(.enabled)
+            VStack(alignment: .leading, spacing: 1) {
+                Text((path as NSString).lastPathComponent).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                Text(reason ?? ((path as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath)
+                    .font(.system(size: Theme.sz(11))).foregroundStyle(.secondary).lineLimit(reason == nil ? 1 : 3).truncationMode(.middle)
+                    .fixedSize(horizontal: false, vertical: reason != nil)
+            }
+            .help(path)
         }
     }
 }

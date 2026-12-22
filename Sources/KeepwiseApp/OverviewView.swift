@@ -56,6 +56,7 @@ struct OverviewView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         }
         .background(Theme.lightbox)
+        .opensFromTitle()
         // Loaded on the reader's own connection; the page never waits on the database.
         // Keyed on the counts (not every refresh), so a running scan doesn't reload the page every few seconds for nothing.
         // Coming back to Home shows what it had at once; only a change in the library works it out again.

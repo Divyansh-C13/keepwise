@@ -120,7 +120,7 @@ struct GridView: View {
 
     private var scrollGrid: some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: thumbSize, maximum: thumbSize * 1.35), spacing: Self.spacing)],
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: thumbSize, maximum: .infinity), spacing: Self.spacing)],
                       alignment: .leading, spacing: Self.spacing, pinnedViews: [.sectionHeaders]) {
                 ForEach(store.sections) { section in
                     Section {
