@@ -68,11 +68,10 @@ struct ContentView: View {
             } catch { store.lastError = error.localizedDescription }
         }
     }
-    @State private var confirmMove = false
-    @State private var moveSplit: LibraryActions.Partition?
+    @State private var movePreview: MovePreview?
     @State private var searching = false
     @State private var roomy = true
-    @State private var moveSelection: (paths: [String], includeProtected: Bool, to: URL)?
+    @State private var moveChosen: (paths: [String], includeProtected: Bool, to: URL, split: LibraryActions.Partition)?
     @State private var cleanupSummary: CleanupSummary?
     @State private var dropTargeted = false
     @State private var columnVisibility = NavigationSplitViewVisibility.all
@@ -257,20 +256,18 @@ struct ContentView: View {
         .sheet(isPresented: Binding(get: { store.editingPersonId != nil }, set: { if !$0 { store.editingPersonId = nil } })) {
             if let id = store.editingPersonId { PersonNameEditor(personId: id).environment(store).textSizeRoot() }
         }
-        .sheet(isPresented: $confirmMove, onDismiss: {
-            if let sel = moveSelection, let split = moveSplit {
-                performMove(targets: sel.paths, to: sel.to, includeProtected: sel.includeProtected, fingerprints: split.fingerprints, sizes: split.sizes)
+        // Opened by its contents, not by a flag beside them: a flag can show the sheet a moment before they arrive, and it stays blank.
+        .sheet(item: $movePreview, onDismiss: {
+            if let go = moveChosen {
+                performMove(targets: go.paths, to: go.to, includeProtected: go.includeProtected, fingerprints: go.split.fingerprints, sizes: go.split.sizes)
             }
-            moveSelection = nil
-            moveSplit = nil
-        }) {
-            if let split = moveSplit {
-                CleanupPreview(split: split) { chosen in
-                    if let chosen { moveSelection = chosen }
-                    confirmMove = false
-                }
-                .textSizeRoot()
+            moveChosen = nil
+        }) { preview in
+            CleanupPreview(split: preview.split) { chosen in
+                if let chosen { moveChosen = (chosen.paths, chosen.includeProtected, chosen.to, preview.split) }
+                movePreview = nil
             }
+            .textSizeRoot()
         }
         .sheet(item: $cleanupSummary) { summary in
             CleanupSummarySheet(summary: summary) { log in
@@ -597,7 +594,7 @@ struct ContentView: View {
         }
         let show: @MainActor ([String], LibraryActions.Partition) -> Void = { paths, split in
             guard !paths.isEmpty else { store.showToast("Nothing eligible to move to Cleanup. Check for missing files, Keep choices or copies without a verified original."); return }
-            moveSelection = nil; moveSplit = split; confirmMove = true
+            moveChosen = nil; movePreview = MovePreview(split: split)
         }
         let wholeGroup = if case .query = req.source { true } else { false }
         if case .paths(let p) = req.source, p.count < 1000 {
@@ -669,8 +666,6 @@ struct ContentView: View {
             await MainActor.run {
                 if r.moved > 0 || r.skipped > 0 || !r.failures.isEmpty {
                     cleanupSummary = summary
-                } else {
-                    store.showToast("Nothing moved to \(url.lastPathComponent).")
                 }
             }
             var warnings = r.failures
@@ -706,8 +701,8 @@ private struct ToolbarLabel: LabelStyle {
         let warnings = problems.map { "\(($0.path as NSString).lastPathComponent) — \($0.reason)" }
         let summary = (stopped ? "Stopped. " : "") + (result.restored == 0 ? "Nothing was put back." : "Put \(result.restored.fileCountText) back where \(result.restored == 1 ? "it was" : "they were").")
             + (problems.isEmpty ? "" : " \(problems.count.fileCountText) stayed in Cleanup.")
+        // The result line at the top says how it went.
         await MainActor.run {
-            store.showToast(summary)
             if !problems.isEmpty {
                 store.lastError = summary + "\n" + problems.prefix(12).map { "\($0.path) — \($0.reason)" }.joined(separator: "\n")
             }
@@ -715,6 +710,12 @@ private struct ToolbarLabel: LabelStyle {
         let outcome: JobOutcome = stopped ? .stopped : (!problems.isEmpty ? .attention : .complete)
         return (message: summary, outcome: outcome, warnings: warnings)
     }
+}
+
+/// What the "Move to Cleanup" sheet is about.
+struct MovePreview: Identifiable {
+    let id = UUID()
+    let split: LibraryActions.Partition
 }
 
 struct LibraryHeader: View {
@@ -754,7 +755,7 @@ struct LibraryHeader: View {
             }
             FilterBar()
             // The whole library's split, so only over the whole library.
-            if !simple && Theme.scale <= 1.5 && store.filter == .all && store.search.isEmpty { SortingBar(height: 6) }
+            if !simple && Theme.scale <= 1.5 && store.filter == .all && store.search.isEmpty, store.refinements == SearchFilters() { SortingBar(height: 6) }
         }
         .padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 6)
     }

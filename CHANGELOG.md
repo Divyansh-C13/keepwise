@@ -24,6 +24,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The toolbar fits the smallest window, and the chosen text size reaches every label.
 - Photo on Top is chosen from the right-click menu in Similar Shots.
 - One main window, so the same library is never open twice.
+- Sharing a video or document offers the original file instead of “0 ready to share”.
 - Exporting a list as a spreadsheet gives plain column names, file names and dates, opens correctly in Excel and Numbers, and shows the file in Finder.
 
 ### Fixed
@@ -37,6 +38,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The K and J keys work on videos in Review; macOS's player used to take them.
 - Details gives the day of a trip for tickets; it used to show the date six months later when the ticket stops being worth keeping.
 - The bar above a folder and its “mark reviewed” question count only the folders that are ticked.
+- **Move to Cleanup Folder…** could open as an empty sheet that had to be escaped.
 - White text on main buttons, tags, badges and ticks is readable in Dark Mode.
 
 ## [0.1.0] - 2026-12-19

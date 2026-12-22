@@ -293,23 +293,34 @@ struct EvenRows: Layout {
 /// Wrapping layout for tags and legends.
 struct FlowLayout: Layout {
     var spacing: CGFloat = 6
+
+    /// Items grouped into lines, each line centred on its tallest item so buttons, chips and links sit level.
+    private func lines(_ width: CGFloat, _ subviews: Subviews) -> [(items: [(index: Int, x: CGFloat, size: CGSize)], height: CGFloat)] {
+        var out: [(items: [(index: Int, x: CGFloat, size: CGSize)], height: CGFloat)] = []
+        var x: CGFloat = 0
+        for (i, s) in subviews.enumerated() {
+            let size = s.sizeThatFits(.unspecified)
+            if out.isEmpty || (x > 0 && x + size.width > width) { out.append((items: [], height: 0)); x = 0 }
+            out[out.count - 1].items.append((index: i, x: x, size: size))
+            out[out.count - 1].height = max(out[out.count - 1].height, size.height)
+            x += size.width + spacing
+        }
+        return out
+    }
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? .infinity
-        var x: CGFloat = 0, y: CGFloat = 0, lineH: CGFloat = 0, maxX: CGFloat = 0
-        for s in subviews {
-            let sz = s.sizeThatFits(.unspecified)
-            if x > 0, x + sz.width > width { x = 0; y += lineH + spacing; lineH = 0 }
-            x += sz.width + spacing; lineH = max(lineH, sz.height); maxX = max(maxX, x - spacing)
-        }
-        return CGSize(width: min(maxX, width), height: y + lineH)
+        let all = lines(width, subviews)
+        let widest = all.compactMap { $0.items.last.map { $0.x + $0.size.width } }.max() ?? 0
+        return CGSize(width: min(widest, width), height: all.reduce(0) { $0 + $1.height } + spacing * CGFloat(max(0, all.count - 1)))
     }
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX, y = bounds.minY, lineH: CGFloat = 0
-        for s in subviews {
-            let sz = s.sizeThatFits(.unspecified)
-            if x > bounds.minX, x + sz.width > bounds.maxX { x = bounds.minX; y += lineH + spacing; lineH = 0 }
-            s.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(sz))
-            x += sz.width + spacing; lineH = max(lineH, sz.height)
+        var y = bounds.minY
+        for line in lines(bounds.width, subviews) {
+            for item in line.items {
+                subviews[item.index].place(at: CGPoint(x: bounds.minX + item.x, y: y + (line.height - item.size.height) / 2),
+                                           proposal: ProposedViewSize(item.size))
+            }
+            y += line.height + spacing
         }
     }
 }

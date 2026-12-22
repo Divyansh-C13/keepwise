@@ -29,7 +29,8 @@ struct CleanupPreview: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(totalCount == 0 ? "Nothing chosen to move" : "Move \(totalCount.fileCountText) to Cleanup?").font(Theme.caption(23, weight: .bold))
                     .contentTransition(.numericText())
-                Text("\(bytes.bytesText). Nothing is deleted: they go to the folder below, and Put Back returns them to where they were.")
+                Text(totalCount == 1 ? "\(bytes.bytesText). Nothing is deleted: it goes to the folder below, and Put Back returns it to where it was."
+                     : "\(bytes.bytesText). Nothing is deleted: they go to the folder below, and Put Back returns them to where they were.")
                     .font(.system(size: Theme.sz(13))).foregroundStyle(.secondary).monospacedDigit()
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -231,7 +232,7 @@ struct CleanupSummarySheet: View {
                     }
 
                     if summary.sameDrive && summary.movedCount > 0 {
-                        Label("They still take up space. When you're sure, use Trash… in Activity & Recovery and then empty the Trash in Finder.", systemImage: "internaldrive")
+                        Label("\(summary.movedCount == 1 ? "It still takes" : "They still take") up space. When you're sure, use Trash… in Activity & Recovery and then empty the Trash in Finder.", systemImage: "internaldrive")
                             .font(.system(size: Theme.sz(12)))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -352,7 +353,7 @@ struct CleanupSummarySheet: View {
                 dismiss()
                 onUndo(log)
             } label: {
-                Label("Undo Move", systemImage: "arrow.uturn.backward")
+                Label("Put Back", systemImage: "arrow.uturn.backward")
             }
             .help("Put these moved files back in their original folders")
         }
