@@ -388,7 +388,8 @@ public final class LocalPipeline {
                             }
                         }
                         p.done += 1
-                        if !fresh.errors.isEmpty { p.failed += 1 }
+                        // Damaged files and unknown formats are explained in To Review; only what a retry can fix counts here.
+                        if Self.needsRetry(fresh) { p.failed += 1 }
                         p.current = fresh.filename
                         emit(p)
                         if Task.isCancelled { group.cancelAll(); p.stoppedReason = "cancelled"; break }

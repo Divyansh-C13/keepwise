@@ -503,7 +503,7 @@ private struct AIChecksList: View {
                         HStack(alignment: .firstTextBaseline, spacing: 12) {
                             Text(c.filename).lineLimit(1).truncationMode(.middle).help(c.folder)
                             Spacer(minLength: 8)
-                            Text(c.verdict.flatMap(Verdict.init(rawValue:))?.displayName ?? "No suggestion").foregroundStyle(.secondary)
+                            Text(c.verdict.flatMap(Verdict.init(rawValue:))?.suggestionName ?? "No suggestion").foregroundStyle(.secondary)
                             Text(Self.when(c.at)).monospacedDigit().foregroundStyle(.secondary).frame(minWidth: Theme.sz(130), alignment: .trailing)
                         }
                         .font(.system(size: Theme.sz(12)))

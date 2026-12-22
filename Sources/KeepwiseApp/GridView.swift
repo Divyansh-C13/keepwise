@@ -298,6 +298,7 @@ struct Tile: View {
     let item: MediaItem
     let selected: Bool
     @State private var image: NSImage?
+    @State private var noPreview = false
     @State private var hover = false
 
     private var dimmed: Bool { item.verdict == .junk || item.verdict == .duplicate || item.moved }
@@ -316,7 +317,7 @@ struct Tile: View {
             .contentShape(Rectangle())
             .onHover { hover = $0 }
             .task(id: item.path + item.sha + String(offline)) {
-                image = nil
+                image = nil; noPreview = false
                 if offline {
                     image = await ThumbnailStore.shared.savedPreview(path: item.path, sha: item.sha)
                     return
@@ -325,6 +326,7 @@ struct Tile: View {
                 // as soon as the tile scrolls away.
                 guard item.unit == nil, !item.missing else { return }
                 image = await ThumbnailStore.shared.thumbnail(path: item.path, sha: item.sha, kind: item.kind)
+                if !Task.isCancelled { noPreview = image == nil }
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel([item.title ?? item.filename, item.unit?.unitSingular ?? item.kind.spokenName,
@@ -373,6 +375,8 @@ struct Tile: View {
             Image(nsImage: image).resizable().scaledToFill()
                 .saturation(dimmed ? 0.25 : 1)
                 .opacity(dimmed ? 0.55 : 1)
+        } else if noPreview {
+            placeholder(item.kind.symbol, "No preview", .secondary)
         } else {
             Rectangle().fill(Color.primary.opacity(0.05))
         }
@@ -399,14 +403,14 @@ struct Tile: View {
 
     @ViewBuilder private var kindBadge: some View {
         HStack(spacing: 3) {
-            if !item.kind.isVisualMedia && item.unit == nil {
+            if (!item.kind.isVisualMedia || noPreview) && item.unit == nil {
                 badge(URL(fileURLWithPath: item.path).pathExtension.uppercased(), item.kind.tint)
             }
             if let d = item.docClass { badge(d.docClassTitle.uppercased(), Theme.slate) }
         }
-        .padding(.leading, 6).padding(.bottom, item.kind.isVisualMedia && item.unit == nil ? 6 : 26)
+        .padding(.leading, 6).padding(.bottom, item.kind.isVisualMedia && item.unit == nil && !noPreview ? 6 : 26)
         .opacity(hover ? 0 : 1)
-        if item.kind == .video && item.docClass == nil {
+        if item.kind == .video && item.docClass == nil && !noPreview {
             Image(systemName: "play.fill").font(.system(size: Theme.sz(10), weight: .bold)).foregroundStyle(.white)
                 .shadow(radius: 2).padding(7)
                 .opacity(hover ? 0 : 1)

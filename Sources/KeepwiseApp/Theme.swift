@@ -94,6 +94,9 @@ extension Verdict {
         }
     }
 
+    /// The name when it is Keepwise's suggestion, or a mix of suggestions and choices: "Decide Later" is only ever yours.
+    var suggestionName: String { self == .review ? "Needs a look" : displayName }
+
     var color: Color {
         switch self {
         case .keep: Theme.leaf
@@ -156,7 +159,7 @@ struct SortingBar: View {
 
     private var parts: [Part] {
         var out = Verdict.sortOrder.map {
-            Part(id: $0.rawValue, label: $0.displayName, symbol: $0.symbol, color: $0.color,
+            Part(id: $0.rawValue, label: $0.suggestionName, symbol: $0.symbol, color: $0.color,
                  count: store.counts[.verdict($0)] ?? 0, filter: .verdict($0))
         }
         out.append(Part(id: "none", label: "No suggestion", symbol: "hourglass", color: Color.secondary.opacity(0.45),
