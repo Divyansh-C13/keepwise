@@ -36,7 +36,8 @@ Keepwise never deletes anything on its own. When you clean up, it moves files to
 
 ## Privacy and safety
 
-- The library is a SQLite file in `~/Library/Application Support/Keepwise`. Nothing leaves your Mac unless you turn on a cloud AI service.
+- The library is a SQLite file in `~/Library/Application Support/Keepwise`. Nothing about you or your files leaves your Mac unless you turn on a cloud AI service.
+- Once a day Keepwise asks GitHub whether there is a newer version. The request carries nothing about you or your files (GitHub sees your IP address, as any website does). Turn it off in Settings → General; **Local Only** pauses it too.
 - With cloud AI on, a file is sent as a downscaled preview with its date, general region and redacted extracted text. Files the privacy rules hold back are never sent.
 - API keys live in the macOS Keychain, never in the repository, settings files or logs.
 - Files are never modified, and only ever moved or trashed when you ask.

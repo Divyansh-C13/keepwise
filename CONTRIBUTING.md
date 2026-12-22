@@ -61,3 +61,9 @@ Follow the style of the code around you: Swift 6, SwiftUI, small focused types, 
 ## License
 
 By contributing, you agree that your contributions are licensed under the [MIT License](LICENSE).
+
+## Releasing (maintainer)
+
+1. Once only: run `./scripts/setup-updates.sh` and commit `Sources/KeepwiseCore/UpdateKey.swift`. It makes the key that signs updates, keeps it in your Keychain and gives GitHub Actions a copy. Without it, installed copies announce a new version but cannot install it.
+2. In `CHANGELOG.md`, rename **Unreleased** to the version and date, and start a new **Unreleased**. That section is what people see in Software Update, so write it for them.
+3. Push a tag such as `v0.2.0`. The release workflow runs the checks, builds `Keepwise.zip` and publishes it with a signed `update.json`. Installed copies pick it up within a day.

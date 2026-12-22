@@ -36,10 +36,14 @@ struct KeepwiseApp: App {
                 .textSizeRoot()
                 .welcomeGuide()
                 .shortcutGuide()
+                .task { Updater.shared.start() }
         }
         .defaultSize(width: 1240, height: 780)
         .windowToolbarStyle(.unified)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") { openWindow(id: "update"); Updater.shared.check() }
+            }
             CommandGroup(after: .newItem) {
                 Button("Add Folder…") { NotificationCenter.default.post(name: .scanFolder, object: nil) }
                     .keyboardShortcut("o")
@@ -111,6 +115,12 @@ struct KeepwiseApp: App {
         }
         .defaultSize(width: 900, height: 760)
 
+        Window("Software Update", id: "update") {
+            UpdateView().frame(minWidth: 460, idealWidth: 520, minHeight: 220, idealHeight: 420).textSizeRoot()
+        }
+        .defaultSize(width: 520, height: 420)
+        .commandsRemoved()
+
         Settings {
             SettingsView().environment(store).frame(minWidth: 660, idealWidth: 700, minHeight: 540, idealHeight: 600).textSizeRoot()
         }
@@ -146,6 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         return .terminateCancel
     }
+    @MainActor func applicationWillTerminate(_ notification: Notification) { Updater.shared.installOnQuit() }
 }
 
 extension Notification.Name {

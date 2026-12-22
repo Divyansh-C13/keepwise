@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Automatic updates: Keepwise checks once a day, shows when a new version is out with what changed, verifies the download, and installs it when you quit or choose Restart to Update. **Check for Updates…** is in the Keepwise menu, and both steps can be turned off in Settings.
 - Several Claude API keys, each with its own name and optional daily limit. When one is rate limited, out of credit or at its limit, Keepwise carries on with the next.
 - **AI Usage** window: files checked, tokens and cost per day, by key or by model, with what is left of each limit.
 - A first screen that explains the app and starts with a folder, Pictures, Downloads or a practice review with sample photos, and a view of what is being found while the first folder is scanned.
