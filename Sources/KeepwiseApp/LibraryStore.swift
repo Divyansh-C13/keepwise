@@ -101,7 +101,7 @@ enum LibraryFilter: Codable, Hashable, Sendable {
     var subtitle: String? {
         switch self {
         case .safeToClear: "Low-scoring cleanup suggestions. Check these files before moving them."
-        case .needsEyes: "Files you haven't decided on yet, the ones that need you most first."
+        case .needsEyes: "Files that need a decision, the ones that need you most first."
         case .postponed: "You put these off. They wait here until you're ready."
         case .verdict(.duplicate): "Each one is identical to a file you keep somewhere else. Select it to see where the original is."
         case .verdict(.junk): "Suggested for cleanup, or marked by you. They stay where they are until you move them."

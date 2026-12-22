@@ -93,7 +93,7 @@ struct OverviewView: View {
             : clear.bytes >= 10_000_000 ? "\(clear.bytes.bytesText) you could free up"
             : "\(remaining.fileCountText) to review"
         let detail = !ready ? (store.preparingLibrary ? "This happens once after an update and can take a minute on a slow disk." : "")
-            : remaining == 0 ? (later > 0 ? "\(later.fileCountText) \(later == 1 ? "is" : "are") waiting under Decide Later." : "You have decided on every file in this library. Add another folder to go on.")
+            : remaining == 0 ? (later > 0 ? "\(later.fileCountText) \(later == 1 ? "is" : "are") waiting under Decide Later." : "Nothing in this library is waiting for a decision. Add another folder to go on.")
             : clear.files > 0 ? "\(clear.files.fileCountText) of \(store.totalCount.formatted()) \(clear.files == 1 ? "looks" : "look") ready for cleanup. You decide on each one, and nothing moves until you say so."
             : (found.isEmpty ? "" : "Keepwise found \(found.formatted(.list(type: .and))). ") + "Reviewing only labels files. Nothing moves until you say so."
         return VStack(alignment: .leading, spacing: 14) {
