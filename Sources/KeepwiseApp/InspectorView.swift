@@ -758,7 +758,7 @@ struct FaceChip: View {
                                                style: StrokeStyle(lineWidth: 2, dash: isSuggestion ? [3, 2] : [])))
                 if prot {
                     Image(systemName: "lock.fill").font(.system(size: Theme.sz(8), weight: .bold)).foregroundStyle(.white)
-                        .frame(width: Theme.sz(16), height: Theme.sz(16)).background(Theme.indigo, in: Circle())
+                        .frame(width: Theme.sz(16), height: Theme.sz(16)).solidBackground(Theme.indigo, in: Circle())
                 }
             }
             if let named, isSuggestion {
@@ -859,7 +859,7 @@ struct TagsSection: View {
                     .font(.system(size: Theme.sz(11.5), weight: .medium))
                     .foregroundStyle(prot ? .white : .primary)
                     .padding(.horizontal, 8).padding(.vertical, 4)
-                    .background(prot ? AnyShapeStyle(Theme.indigo) : AnyShapeStyle(Color.primary.opacity(0.07)), in: Capsule())
+                    .background(prot ? AnyShapeStyle(Theme.indigoFill) : AnyShapeStyle(Color.primary.opacity(0.07)), in: Capsule())
                 }
                 ForEach(quick, id: \.self) { t in
                     Button { store.setTag(t, on: true, for: [record.path]) } label: { Label(t, systemImage: "plus") }

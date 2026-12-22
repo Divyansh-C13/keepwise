@@ -1040,7 +1040,7 @@ struct EmptyLibraryView: View {
                         store.browseOfflinePreviews()
                     }
                     store.filter = .all
-                }.buttonStyle(.borderedProminent)
+                }.mainButton()
                 Button("Add Another Folder…", action: onScan)
             } else if store.totalCount == 0 {
                 FirstRunView(onChoose: onScan)

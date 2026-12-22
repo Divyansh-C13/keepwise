@@ -134,7 +134,7 @@ struct ComparisonView: View {
                     if r.bestOfGroup == true {
                         Label("Suggested best", systemImage: "star.fill").font(.system(size: Theme.sz(11.5), weight: .semibold))
                             .foregroundStyle(.white).padding(.horizontal, 9).padding(.vertical, 5)
-                            .background(Theme.indigo, in: Capsule()).padding(8)
+                            .solidBackground(Theme.indigo, in: Capsule()).padding(8)
                     }
                 }
             VStack(alignment: .leading, spacing: 4) {

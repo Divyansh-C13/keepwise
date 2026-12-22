@@ -15,8 +15,7 @@ private struct TextSizePicker: View {
                         let on = selection == i
                         if on {
                             Button(Theme.textSizes[i].name) { selection = i }
-                                .buttonStyle(.borderedProminent)
-                                .tint(Theme.indigo)
+                                .mainButton()
                                 .accessibilityAddTraits(.isSelected)
                         } else {
                             Button(Theme.textSizes[i].name) { selection = i }
@@ -155,7 +154,7 @@ struct WelcomeView: View {
             HStack(spacing: 12) {
                 Button("Practice Review…") { finish(.practiceReview) }
                 Spacer()
-                Button("Done") { finish(nil) }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
+                Button("Done") { finish(nil) }.keyboardShortcut(.defaultAction).mainButton()
             }
             .controlSize(.large).padding(18).background(.bar)
         }

@@ -332,7 +332,7 @@ struct OverviewView: View {
                                 if let full = pin.fullPlace { store.filter = .place(full) }
                                 else { store.filter = .located }
                             } label: {
-                                Circle().fill(Theme.indigo.opacity(0.88))
+                                Circle().fill(Theme.indigoFill)
                                     .frame(width: 16 + min(26, Double(pin.count) * 0.8), height: 16 + min(26, Double(pin.count) * 0.8))
                                     .overlay(Text("\(pin.count)").font(.system(size: Theme.sz(10), weight: .bold)).foregroundStyle(.white))
                                     .overlay(Circle().strokeBorder(.white, lineWidth: 1.5))

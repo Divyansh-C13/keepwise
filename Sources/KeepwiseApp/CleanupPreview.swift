@@ -134,7 +134,7 @@ struct CleanupPreview: View {
         Button(totalCount == 0 ? "Move" : "Move \(totalCount.fileCountText.replacingOccurrences(of: "file", with: "File"))") {
             finish((selectedTargets, includeProtected, destination))
         }
-        .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).disabled(totalCount == 0)
+        .keyboardShortcut(.defaultAction).mainButton().disabled(totalCount == 0)
     }
 
     private func checkRow(_ path: String) -> some View {
@@ -368,7 +368,7 @@ struct CleanupSummarySheet: View {
 
     private var doneButton: some View {
         Button("Done") { dismiss() }
-            .buttonStyle(.borderedProminent)
+            .mainButton()
             .keyboardShortcut(.cancelAction)
     }
 

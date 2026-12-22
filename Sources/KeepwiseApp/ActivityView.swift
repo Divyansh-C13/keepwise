@@ -79,8 +79,7 @@ struct ActivityView: View {
         let selected = (id == "recent") ? (store.activityTab == "recent") : (store.activityTab != "recent")
         if selected {
             Button(label) { store.activityTab = id }
-                .buttonStyle(.borderedProminent)
-                .tint(Theme.indigo)
+                .mainButton()
                 .accessibilityAddTraits(.isSelected)
         } else {
             Button(label) { store.activityTab = id }

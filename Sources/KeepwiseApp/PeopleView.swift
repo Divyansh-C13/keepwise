@@ -342,7 +342,7 @@ struct PersonDetail: View {
             } label: {
                 Label("Show \(p.photoCount) photos", systemImage: "photo.on.rectangle").frame(maxWidth: .infinity)
             }
-            .controlSize(.large).buttonStyle(.borderedProminent).tint(Theme.indigo)
+            .controlSize(.large).mainButton()
         }
         .padding(16)
         .background(Theme.panel, in: RoundedRectangle(cornerRadius: 14))
