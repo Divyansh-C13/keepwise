@@ -561,6 +561,11 @@ struct CleanupDeck: View {
     let cards: [CleanupCard]
     let wide: Bool
     @State private var showAll = false
+    @State private var columns = 2
+
+    private var cardWidth: CGFloat { min(360, Theme.sz(243)) }
+    /// Whole rows, so the short list never ends in a gap: 3 in one or three columns, 4 in two or four.
+    private var firstFew: Int { columns == 2 ? 4 : max(3, columns) }
 
     var body: some View {
         let total = cards.first { $0.source == .safeToClear }?.bytes ?? 0
@@ -586,14 +591,15 @@ struct CleanupDeck: View {
                     }
                 }
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: min(360, Theme.sz(243))), spacing: 14)], spacing: 14) {
-                ForEach(showAll ? cards : Array(cards.prefix(3))) { CleanupCardView(card: $0) }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: cardWidth), spacing: 14)], spacing: 14) {
+                ForEach(showAll ? cards : Array(cards.prefix(firstFew))) { CleanupCardView(card: $0) }
             }
+            .onGeometryChange(for: Int.self) { max(1, Int(($0.size.width + 14) / (cardWidth + 14))) } action: { columns = $0 }
         }
     }
 
     @ViewBuilder private var toggleAllButton: some View {
-        if cards.count > 3 {
+        if cards.count > firstFew {
             Button(showAll ? "Show fewer" : "Show all \(cards.count)") {
                 withAnimation(reduceMotion ? nil : .snappy) { showAll.toggle() }
             }.buttonStyle(.link)

@@ -38,7 +38,7 @@ struct PeopleView: View {
                             .multilineTextAlignment(.center).frame(maxWidth: Theme.sz(420))
                         if !ready {
                             HStack(spacing: 12) {
-                                if withFaces > 0 { Button("Show \(withFaces.fileCountText) with People") { store.filter = .people }.scaledButton() }
+                                if withFaces > 0 { Button("Show \(withFaces.formatted()) \(withFaces == 1 ? "File" : "Files") with People") { store.filter = .people }.scaledButton() }
                                 Link("How to Add a Face Model ↗", destination: URL(string: "https://github.com/Divyansh-C13/keepwise#face-recognition-models-optional")!)
                             }
                         }
