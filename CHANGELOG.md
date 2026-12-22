@@ -5,6 +5,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Several Claude API keys, each with its own name and optional daily limit. When one is rate limited, out of credit or at its limit, Keepwise carries on with the next.
+- **AI Usage** window: files checked, tokens and cost per day, by key or by model, with what is left of each limit.
+- A first screen that explains the app and starts with a folder, Pictures, Downloads or a practice review with sample photos, and a view of what is being found while the first folder is scanned.
+- **Check for New Files** in the File menu looks through every folder you added.
+- **Move to Cleanup…** on each cleanup suggestion on Home, with a preview of every file before anything moves.
+- Find (⌘F), a Go menu, and **Save as a Search** in the Edit menu. An empty search says where it looked and offers to look everywhere.
+- Similar shots can be settled during review: keep the best and mark the rest in one step.
+- `keepwise help`, and `keepwise export file.csv` for a spreadsheet.
+
+### Changed
+- Large libraries open much faster. Counts, lists and Home are answered from one index, and coming back to Home is immediate.
+- **To Review** counts the files that need a decision, not every file.
+- Suggestions Keepwise isn't sure about are called "Needs a look". "Decide Later" is only ever your own choice.
+- Questions appear on the window they belong to instead of stopping the whole app.
+- The toolbar fits the smallest window, and the chosen text size reaches every label.
+- Photo on Top is chosen from the right-click menu in Similar Shots.
+- One main window, so the same library is never open twice.
+
+### Fixed
+- Moving a whole list leaves out files Keepwise suggests keeping.
+- Each choice is its own Undo step.
+- Videos macOS can't play (MKV, WMV, WebM and others) say so and offer to open in another app, instead of a blank tile and a warning that could never be cleared.
+- White text on main buttons, tags and badges is readable in Dark Mode.
+
 ## [0.1.0] - 2026-12-19
 
 ### Added

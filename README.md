@@ -17,7 +17,7 @@
   <img src="docs/images/walkthrough.gif" width="900" alt="Keepwise walkthrough: cleanup suggestions, folder review, reasons for each suggestion, exact copies, documents and leftover downloads">
 </p>
 
-Keepwise is a native macOS app for the folders nobody wants to sort: phone backups, old laptops, WhatsApp dumps, restored drives. It looks at every photo, video and file, groups copies and near-copies, and suggests **keep**, **review**, **junk**, **document** or **duplicate**, with a short reason you can check. Most of the work happens on your Mac. Cloud AI is optional.
+Keepwise is a native macOS app for the folders nobody wants to sort: phone backups, old laptops, WhatsApp dumps, restored drives. It looks at every photo, video and file, groups copies and near-copies, and suggests what to keep and what to clean up, with a short reason you can check. Most of the work happens on your Mac. Cloud AI is optional.
 
 Keepwise never deletes anything on its own. When you clean up, it moves files to a folder you choose and writes an undo log first.
 
@@ -26,7 +26,9 @@ Keepwise never deletes anything on its own. When you clean up, it moves files to
 - **Everything, not just photos.** Photos, videos, PDFs, Office files, spreadsheets, text, audio, archives and installers, from internal disks, external drives and network folders.
 - **On-device analysis.** Dates and GPS, text in images, faces and people, screenshots and WhatsApp forwards, exact and near duplicates, documents and expiry dates.
 - **Folders as one item.** Code projects, `node_modules`, app bundles, caches and restored Mac libraries are judged as a single item instead of thousands of files.
-- **Optional cloud AI.** Google Gemini (free tier, several accounts rotated) or Anthropic Claude, with a daily budget. **Local Only** turns every cloud call off.
+- **Quick review.** One photo at a time with single-key choices, similar shots side by side, and Undo for every step.
+- **Optional cloud AI.** Google Gemini (free tier) or Anthropic Claude, with your own keys. Add several and Keepwise moves to the next when one reaches its limit. **Local Only** turns every cloud call off.
+- **AI Usage.** What each key and model used and cost, day by day, against the limits you set.
 - **Privacy rules.** Keys, passwords, contacts, calendars, shell histories and other private files are recognised and never sent to AI.
 - **Drives that come and go.** Drives are recognised by volume ID, so a renamed or remounted drive keeps its choices and AI results. Folders can be moved or renamed too.
 - **Safe cleanup.** Moves instead of deletes, a preview before every move, and one-click undo.
@@ -89,14 +91,19 @@ To build the same universal, ad-hoc signed `dist/Keepwise.zip` that releases shi
 
 ## Getting started
 
-1. Open Keepwise and add a folder or drive. The first scan reads every file on your Mac and can take a while on big drives.
-2. Browse the suggestions. Each file shows why it got its verdict, and you can change any verdict.
-3. Optional: turn on an AI service in **Settings → AI Assistant** for better keep/junk calls and short descriptions.
-4. When you are happy, open **Suggested Cleanup** and choose **Move to Cleanup…** to move junk to a folder you pick. Each batch can be undone from **Activity**, or sent to the Trash there once you are sure.
+1. Open Keepwise and choose a folder or drive. Not ready? **Try Sample Photos** shows how reviewing works without touching your files.
+2. The first scan reads every file in that folder, on your Mac. Big drives take a while, and you can start reviewing before it finishes.
+3. On **Home**, choose **Review** to go through suggestions one by one. Each says why, and choices are only labels: nothing moves.
+4. When you are happy, choose **Move to Cleanup…**, check the list and pick a folder. Each batch can be put back from **Recovery**, or sent to the Trash there once you are sure.
+5. Optional: add an AI key in **Settings → AI Assistant** for better suggestions and short descriptions.
+
+Added photos since? **File → Check for New Files** looks through every folder you added.
 
 ## Cloud AI (optional)
 
-Open **Settings → AI Assistant**, pick Google Gemini or Anthropic Claude, and paste your API key. It is saved in the macOS Keychain.
+Open **Settings → AI Assistant**, pick Google Gemini or Anthropic Claude, and add your API key. It is saved in the macOS Keychain.
+
+You can add several Claude keys, name them, and limit what each may spend in a day. When one is rate limited, out of credit or at its limit, Keepwise carries on with the next. **AI Usage** shows files checked, tokens and cost by day, key and model. Costs are worked out from published prices, so your invoice may differ slightly.
 
 If you build from source, you can also add keys from the terminal (they never appear in shell history):
 
@@ -130,7 +137,7 @@ bin/keepwise move --to /Volumes/Spare/Cleanup --verdict junk
 bin/keepwise undo /Volumes/Spare/Cleanup/keepwise-moves-….jsonl
 ```
 
-Run `bin/keepwise` with no arguments for every command.
+Run `bin/keepwise help` for every command.
 
 ## MCP server
 
