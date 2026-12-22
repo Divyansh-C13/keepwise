@@ -40,7 +40,7 @@ struct ActivityView: View {
             .padding(24)
         }
         .background(Theme.panel)
-        .appTint()
+        .appTint().opensFromTitle()
         .task(id: store.facetsVersion) {
             if !jobs.running { await refreshBatches() }
         }

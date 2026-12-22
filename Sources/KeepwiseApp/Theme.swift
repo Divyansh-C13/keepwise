@@ -428,9 +428,32 @@ extension View {
     /// The accent for a whole window: light enough to read as text, with ticks on a fill dark enough to see them.
     func appTint() -> some View { tint(Theme.indigo).toggleStyle(ReadableToggle()) }
 
+    /// For a DisclosureGroup or the page around it (not a sidebar: its sections would take the style too).
+    func opensFromTitle() -> some View { disclosureGroupStyle(TitleDisclosure()) }
+
     /// A coloured backing for white text or symbols: always the accent's Light Mode shade, which white can be read on.
     func solidBackground(_ color: Color, in shape: some Shape) -> some View {
         background { shape.fill(color).environment(\.colorScheme, .light) }
+    }
+}
+
+/// Fold-outs open from anywhere on their title, not only from the small arrow.
+private struct TitleDisclosure: DisclosureGroupStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) { configuration.isExpanded.toggle() } } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "chevron.right").font(.system(size: Theme.sz(10), weight: .semibold)).foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(configuration.isExpanded ? 90 : 0)).accessibilityHidden(true)
+                    configuration.label
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).accessibilityValue(configuration.isExpanded ? "Open" : "Closed")
+            if configuration.isExpanded { configuration.content.frame(maxWidth: .infinity, alignment: .leading) }
+        }
     }
 }
 

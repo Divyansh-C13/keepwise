@@ -45,7 +45,7 @@ struct UsageView: View {
             .frame(maxWidth: .infinity)
         }
         .background(Theme.lightbox)
-        .appTint()
+        .appTint().opensFromTitle()
         .task(id: "\(period.rawValue) \(jobs.running)") { await load() }
         .onReceive(timer) { _ in if jobs.running { Task { await load() } } }
     }

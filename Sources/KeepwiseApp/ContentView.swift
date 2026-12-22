@@ -126,7 +126,7 @@ struct ContentView: View {
                 } else if store.filter == .overview {
                     OverviewView(preparing: preparingReview, startReview: { review(batch: 10) })
                 } else if store.filter == .peopleMap {
-                    PeopleView()
+                    PeopleView().opensFromTitle()
                 } else {
                     LibraryHeader(thumbSize: $thumbSize)
                     if store.items.isEmpty {

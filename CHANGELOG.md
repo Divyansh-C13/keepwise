@@ -22,6 +22,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The app now says plainly that Google may use what is sent with a free Gemini key to improve its products, and that people there may see it: in the setup guide, in Settings and before every send.
 - A new Gemini key is checked with Google before it is saved, like a Claude key.
 - Adding an empty folder says so, instead of "No new files".
+- **Library details**, **File details** and other fold-outs open from anywhere on their title, not only the small arrow.
+- When files are left out of a move, the reasons are full sentences, with the file name first.
+- Photos fill the whole row at every thumbnail size.
 - Large libraries open much faster. Counts, lists and Home are answered from one index, and coming back to Home is immediate.
 - **To Review** counts the files that need a decision, not every file.
 - Suggestions Keepwise isn't sure about are called "Needs a look". "Decide Later" is only ever your own choice.

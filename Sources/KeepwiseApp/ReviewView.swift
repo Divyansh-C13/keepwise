@@ -188,6 +188,7 @@ struct ReviewView: View {
                         ProbBar(label: "Worth keeping", value: d.keep, color: Theme.leaf)
                         ProbBar(label: "Forwarded", value: d.forwarded, color: Theme.brick)
                     }
+                    .opensFromTitle()
                 }
                 VStack(alignment: .leading, spacing: 5) {
                     if let d = r.bestDate { Label(d.formatted(date: .long, time: .shortened), systemImage: "calendar") }
