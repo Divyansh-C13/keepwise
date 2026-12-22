@@ -1002,7 +1002,7 @@ struct JobBanner: View {
     }
 
     @ViewBuilder private var retryButton: some View {
-        if jobs.canRetry { Button("Retry") { jobs.retryScan(store: store) } }
+        if jobs.canRetry { Button(jobs.outcome == .stopped ? "Continue" : "Retry") { jobs.retryScan(store: store) } }
     }
 
     private var dismissBannerButton: some View {
