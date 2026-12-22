@@ -49,6 +49,7 @@ package struct ReviewTrail {
     private var changes: [Change] = []
     package private(set) var choices: [String: Verdict] = [:]
     package var last: Change? { changes.last }
+    package var count: Int { changes.count }
 
     package mutating func record(index: Int, path: String, digest: String, previous: Verdict?, choice: Verdict) {
         changes.append(Change(index: index, path: path, digest: digest, choice: choice, previous: previous, earlierInSession: choices[path]))

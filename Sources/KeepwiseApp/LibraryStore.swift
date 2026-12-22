@@ -1257,8 +1257,12 @@ final class LibraryStore {
 
     /// The labels a comparison is saving, so Review can wait for them before it goes on.
     private(set) var comparisonWork: Task<Void, Never>?
+    /// Takes the last comparison back, for Review's own Undo while its window is open.
+    @ObservationIgnored private(set) var undoComparison: (@MainActor () async -> Void)?
+    @ObservationIgnored private var restoreWork: Task<Void, Never>?
 
     func applyComparison(_ changes: [String: Verdict?], winner: MediaRecord, records: [MediaRecord]) {
+        undoComparison = nil
         comparisonWork = Task {
             do {
                 let old = try await writer.restore(changes, comparison: (winner, records))
@@ -1266,6 +1270,10 @@ final class LibraryStore {
                 let applied = changes.filter { old.keys.contains($0.key) }
                 let um = undoManager
                 let token = registerUndo(restoring: old, redo: applied, name: "Compare photos", manager: um)
+                undoComparison = { [weak self] in
+                    self?.performToastUndo(old: old, token: token, manager: um)
+                    await self?.restoreWork?.value
+                }
                 reload()
                 showToast("Updated \(old.count.fileCountText). No files moved.", action: "Undo") { [weak self] in
                     self?.performToastUndo(old: old, token: token, manager: um)
@@ -1395,10 +1403,12 @@ final class LibraryStore {
     @discardableResult
     func restoreVerdicts(_ old: [String: Verdict?], quiet: Bool = false) -> Task<Void, Never> {
         if !quiet || !reviewOpen { applyLocally(old) }
-        return Task {
+        let work = Task {
             do { try await writer.restore(old) } catch { lastError = "\(error)" }
             if !quiet { reload() }
         }
+        restoreWork = work
+        return work
     }
 
     /// Edit ▸ Undo puts `old` back; while undoing it registers `new` again, so Redo works.
