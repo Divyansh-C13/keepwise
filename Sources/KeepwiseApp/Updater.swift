@@ -27,7 +27,7 @@ final class Updater {
     /// Set on the first launch after an update.
     private(set) var justUpdated: (version: String, notes: String)?
 
-    static let current = AppVersion(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0")!
+    static let current = AppVersion(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") ?? AppVersion("0")!
 
     private enum Key { static let checks = "updateChecks", installs = "updateInstalls", last = "updateLastCheck", skipped = "updateSkipped", ran = "updateLastRun", notes = "updateNotes" }
     private let defaults = UserDefaults.standard
@@ -84,8 +84,9 @@ final class Updater {
                 let found = try await fetch(asked: asked)
                 lastCheck = Date()
                 defaults.set(lastCheck, forKey: Key.last)
-                guard let (update, verified) = found, update.isNewer(than: Self.current), update.runsOnThisMac,
-                      asked || defaults.string(forKey: Key.skipped) != update.version else { phase = .upToDate; return }
+                guard let (update, verified) = found, update.isNewer(than: Self.current),
+                      asked || (update.runsOnThisMac && defaults.string(forKey: Key.skipped) != update.version) else { phase = .upToDate; return }
+                guard update.runsOnThisMac else { phase = .available(update, why: "It needs macOS \(update.minimumSystem) or later."); return }
                 let why = UpdateInstaller.obstacle(app: Bundle.main.bundleURL, version: Self.current)
                     ?? (verified ? nil : "Download it from the Keepwise page and replace the copy in your Applications folder.")
                 phase = .available(update, why: why)
@@ -137,6 +138,7 @@ final class Updater {
                 defer { try? FileManager.default.removeItem(at: file) }
                 guard (response as? HTTPURLResponse)?.statusCode ?? 200 == 200 else { throw URLError(.badServerResponse) }
                 fresh = try await Task.detached { try UpdateInstaller.prepare(zip: file, update: update, replacing: app, in: space) }.value
+                try Task.checkCancellation()
                 workspace = space
                 phase = .ready(update)
             } catch {
