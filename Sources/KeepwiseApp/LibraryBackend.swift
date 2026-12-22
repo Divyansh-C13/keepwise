@@ -443,6 +443,7 @@ actor LibraryReader {
         let rows = try timed("  facet pass") { try db.query("""
             SELECT verdict, COUNT(*) n, SUM(size_bytes) b,
               SUM(\(ScoreSQL.homeReview)) waiting, SUM(iif(\(ScoreSQL.homeReview), size_bytes, 0)) waitingb,
+              SUM(\(ScoreSQL.postponed)) later, SUM(iif(\(ScoreSQL.postponed), size_bytes, 0)) laterb,
               SUM(analyzed_at IS NULL AND exact_dup_of IS NULL) un, SUM(iif(analyzed_at IS NULL AND exact_dup_of IS NULL, size_bytes, 0)) unb,
               SUM(exact_dup_of IS NOT NULL AND moved_to IS NULL AND missing IS NULL) dup,
               SUM(iif(exact_dup_of IS NOT NULL AND moved_to IS NULL AND missing IS NULL, size_bytes, 0)) dupb,
@@ -470,6 +471,7 @@ actor LibraryReader {
             add(.all, i(r, "n"), b(r, "b"))
             f.toReview += i(r, "waiting")
             add(.needsEyes, i(r, "waiting"), b(r, "waitingb"))
+            add(.postponed, i(r, "later"), b(r, "laterb"))
             if let v {
                 // Junk and copies count only files still in place (moved-out and missing ones aren't offered again).
                 if v == .junk || v == .duplicate { add(.verdict(v), i(r, "open"), b(r, "openb")) } else { add(.verdict(v), i(r, "n"), b(r, "b")) }

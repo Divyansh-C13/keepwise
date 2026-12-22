@@ -35,7 +35,7 @@ struct OverviewView: View {
                         let row = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 18)) : AnyLayout(VStackLayout(spacing: 18))
                         row {
                             panel("Over the years") { yearsChart }
-                            panel("What's in them") { categories }
+                            if !data.categories.isEmpty { panel("What's in them") { categories } }
                         }
                         row {
                             if !store.config.localOnly { panel("Where they were taken") { places } }
@@ -86,13 +86,14 @@ struct OverviewView: View {
         let similar = store.counts[.nearDuplicates, default: 0]
         let found = (copies > 0 ? [copies == 1 ? "1 exact copy" : "\(copies.formatted()) exact copies"] : [])
             + (similar > 0 ? ["\(similar.formatted()) similar \(similar == 1 ? "shot" : "shots")"] : [])
+        let later = store.counts[.postponed, default: 0]
         let ready = store.facetsVersion > 0
         let title = !ready ? (store.preparingLibrary ? "Getting your library ready" : "Opening your library")
             : remaining == 0 ? "You're all caught up"
             : clear.bytes >= 10_000_000 ? "\(clear.bytes.bytesText) you could free up"
             : "\(remaining.fileCountText) to review"
         let detail = !ready ? (store.preparingLibrary ? "This happens once after an update and can take a minute on a slow disk." : "")
-            : remaining == 0 ? "You have decided on every file in this library. Add another folder to go on."
+            : remaining == 0 ? (later > 0 ? "\(later.fileCountText) \(later == 1 ? "is" : "are") waiting under Decide Later." : "You have decided on every file in this library. Add another folder to go on.")
             : clear.files > 0 ? "\(clear.files.fileCountText) of \(store.totalCount.formatted()) \(clear.files == 1 ? "looks" : "look") ready for cleanup. You decide on each one, and nothing moves until you say so."
             : (found.isEmpty ? "" : "Keepwise found \(found.formatted(.list(type: .and))). ") + "Reviewing only labels files. Nothing moves until you say so."
         return VStack(alignment: .leading, spacing: 14) {
@@ -206,7 +207,9 @@ struct OverviewView: View {
             Text("No dated photos or files yet.").font(.system(size: Theme.sz(12))).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, minHeight: 120, alignment: .leading)
         } else {
-            let distinctYears = Array(Set(data.years.map(\.year))).sorted()
+            let perYear = Dictionary(data.years.map { ($0.year, $0.count) }, uniquingKeysWith: +)
+            let years = perYear.keys.sorted()
+            let few = years.count <= 12
             VStack(alignment: .leading, spacing: 8) {
                 Chart(data.years) { row in
                     BarMark(x: .value("Year", row.year), y: .value("Files", row.count))
@@ -216,17 +219,38 @@ struct OverviewView: View {
                 .chartForegroundStyleScale(domain: Verdict.sortOrder.map(\.displayName) + ["No suggestion"],
                                            range: Verdict.sortOrder.map(\.color) + [Color.secondary.opacity(0.35)])
                 .chartLegend(.hidden)
-                .chartXAxis { AxisMarks { _ in AxisValueLabel() } }
+                .chartXAxis(few ? .hidden : .automatic)
+                .chartYAxis(few ? .hidden : .automatic)
+                .chartOverlay { chart in
+                    GeometryReader { g in
+                        Rectangle().fill(.clear).contentShape(Rectangle())
+                            .onTapGesture { p in
+                                guard let area = chart.plotFrame.map({ g[$0] }), let y: String = chart.value(atX: p.x - area.minX) else { return }
+                                filterYear(y)
+                            }
+                    }
+                }
                 .frame(height: 175)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(distinctYears, id: \.self) { yr in
-                            Button(yr) { filterYear(yr) }
-                                .buttonStyle(.bordered)
-                                .font(.system(size: Theme.sz(12)))
-                                .help("Show files from \(yr)")
+                if few {
+                    // The years are the axis and the way in: one row, under its own bar.
+                    HStack(alignment: .top, spacing: 0) {
+                        ForEach(years, id: \.self) { y in
+                            Button { filterYear(y) } label: {
+                                VStack(spacing: 1) {
+                                    Text(y).font(.system(size: Theme.sz(12), weight: .medium))
+                                    Text((perYear[y] ?? 0).formatted()).font(Theme.data).foregroundStyle(.secondary)
+                                }
+                                .lineLimit(1).minimumScaleFactor(0.7)
+                                .frame(maxWidth: .infinity).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help("Show files from \(y)")
+                            .accessibilityLabel("\(y), \((perYear[y] ?? 0).fileCountText)")
                         }
                     }
+                } else {
+                    Menu("Show a Year") { ForEach(years.reversed(), id: \.self) { y in Button(y) { filterYear(y) } } }
+                        .fixedSize()
                 }
             }
         }

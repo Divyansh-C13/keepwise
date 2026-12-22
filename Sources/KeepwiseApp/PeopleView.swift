@@ -103,8 +103,8 @@ struct PeopleView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("People").font(.system(size: Theme.sz(26), weight: .semibold, design: .serif))
-            Text("Groups reflect how often people appear together in photos. Choose a person to change their name or protect their photos, even if they appear rarely.")
-                .font(.system(size: Theme.sz(13))).foregroundStyle(.secondary).frame(maxWidth: 640, alignment: .leading)
+            if FaceEmbedder.anyInstalled { Text("Groups reflect how often people appear together in photos. Choose a person to change their name or protect their photos, even if they appear rarely.")
+                .font(.system(size: Theme.sz(13))).foregroundStyle(.secondary).frame(maxWidth: 640, alignment: .leading) }
         }
     }
 

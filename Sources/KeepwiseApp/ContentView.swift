@@ -70,7 +70,7 @@ struct ContentView: View {
     }
     @State private var confirmMove = false
     @State private var moveSplit: LibraryActions.Partition?
-    @State private var moveSelection: (paths: [String], includeProtected: Bool)?
+    @State private var moveSelection: (paths: [String], includeProtected: Bool, to: URL)?
     @State private var cleanupSummary: CleanupSummary?
     @State private var dropTargeted = false
     @State private var columnVisibility = NavigationSplitViewVisibility.all
@@ -246,14 +246,14 @@ struct ContentView: View {
         }
         .sheet(isPresented: $confirmMove, onDismiss: {
             if let sel = moveSelection, let split = moveSplit {
-                performMove(targets: sel.paths, includeProtected: sel.includeProtected, fingerprints: split.fingerprints, sizes: split.sizes)
+                performMove(targets: sel.paths, to: sel.to, includeProtected: sel.includeProtected, fingerprints: split.fingerprints, sizes: split.sizes)
             }
             moveSelection = nil
             moveSplit = nil
         }) {
             if let split = moveSplit {
-                CleanupPreview(split: split) { paths, includeProtected in
-                    if let paths { moveSelection = (paths, includeProtected) }
+                CleanupPreview(split: split) { chosen in
+                    if let chosen { moveSelection = chosen }
                     confirmMove = false
                 }
                 .textSizeRoot()
@@ -603,28 +603,18 @@ struct ContentView: View {
             let split = try MoveService.partition(paths)
             try ctx.checkCancelled()
             await show(paths, split)
-            return "\(split.movable.count.formatted()) of \(paths.count.fileCountText) can move."
+            return ""   // the preview says it all
         }
     }
 
-    private func performMove(targets: [String], includeProtected: Bool, fingerprints: [String: String], sizes: [String: Int64]) {
+    private func performMove(targets: [String], to url: URL, includeProtected: Bool, fingerprints: [String: String], sizes: [String: Int64]) {
         let expected = targets.count
         guard expected > 0 else { return }
-        let p = NSOpenPanel()
-        p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = true
-        p.message = "Choose a Cleanup folder for \(expected.fileCountText). Use Put Back in Activity & Recovery to restore them."
-        p.prompt = "Move Here"
-        if let last = MoveService.destinations.first, FileManager.default.fileExists(atPath: last) {
-            p.directoryURL = URL(fileURLWithPath: last)
-        } else {
-            p.directoryURL = FileManager.default.homeDirectoryForCurrentUser
-        }
-        guard p.runModal() == .OK, let url = p.url else { return }
         MoveService.remember(url)
         let sameDrive: Bool = {
             guard let first = targets.first else { return false }
             let srcVol = try? URL(fileURLWithPath: first).resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject
-            let dstVol = try? url.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject
+            let dstVol = try? (FileManager.default.fileExists(atPath: url.path) ? url : url.deletingLastPathComponent()).resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject
             return srcVol != nil && srcVol == dstVol
         }()
         let beforeCount = store.folderStats.isEmpty ? store.totalCount : store.folderStats.reduce(0) { $0 + $1.files }
@@ -675,9 +665,9 @@ struct ContentView: View {
             }
             let outcome: JobOutcome = stopped ? .stopped : ((!r.failures.isEmpty || r.skipped > 0) ? .attention : .complete)
             let msg = (stopped ? "Stopped. " : "")
-                + "Moved \(r.moved.formatted()) of \(expected.fileCountText) to \(url.lastPathComponent)."
-                + (r.skipped > 0 ? " \(r.skipped) skipped." : "")
-                + (!r.failures.isEmpty ? " \(r.failures.count) couldn't be moved." : "")
+                + (r.moved == expected ? "Moved \(expected.fileCountText)" : "Moved \(r.moved.formatted()) of \(expected.fileCountText)") + " to \(url.lastPathComponent)."
+                + (r.skipped > 0 ? " \(r.skipped.formatted()) stayed where \(r.skipped == 1 ? "it was" : "they were")." : "")
+                + (!r.failures.isEmpty ? " \(r.failures.count.formatted()) couldn’t be moved." : "")
             return (message: msg, outcome: outcome, warnings: warnings)
         }
     }
@@ -692,7 +682,8 @@ struct ContentView: View {
         let stopped = Task.isCancelled
         let problems = result.failures + result.skipped
         let warnings = problems.map { "\(($0.path as NSString).lastPathComponent) — \($0.reason)" }
-        let summary = (stopped ? "Stopped. " : "") + "Restored \(result.restored), skipped \(result.skipped.count), failed \(result.failures.count)."
+        let summary = (stopped ? "Stopped. " : "") + (result.restored == 0 ? "Nothing was put back." : "Put \(result.restored.fileCountText) back where \(result.restored == 1 ? "it was" : "they were").")
+            + (problems.isEmpty ? "" : " \(problems.count.fileCountText) stayed in Cleanup.")
         await MainActor.run {
             store.showToast(summary)
             if !problems.isEmpty {
