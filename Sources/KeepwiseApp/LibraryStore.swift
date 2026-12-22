@@ -744,6 +744,7 @@ final class LibraryStore {
     var editingPersonId: Int64?
     var toast: Toast?
     var moveRequest: MoveRequest?
+    @ObservationIgnored var homePage: HomePage?
     /// Bumped on every reload so views that read records straight from the database (inspector) refresh too.
     private(set) var revision = 0
 

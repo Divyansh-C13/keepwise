@@ -228,10 +228,12 @@ struct SortingBar: View {
 /// Small verdict chip used in the inspector and review screen.
 struct VerdictPill: View {
     let verdict: Verdict
+    /// Whether it is the person's own choice rather than a suggestion.
+    var chosen = true
     var body: some View {
         HStack(spacing: 4) {
             Image(systemName: verdict.symbol).font(.system(size: Theme.sz(10), weight: .bold))
-            Text(verdict.displayName)
+            Text(chosen ? verdict.displayName : verdict.suggestionName)
         }
         .font(.system(size: Theme.sz(11.5), weight: .semibold))
         .foregroundStyle(verdict.color)

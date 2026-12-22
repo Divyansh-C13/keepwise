@@ -163,7 +163,7 @@ struct ReviewView: View {
                 Text(r.ai?.description?.title ?? r.filename).font(Theme.caption(21, weight: .bold))
                     .fixedSize(horizontal: false, vertical: true)
                 FlowLayout(spacing: 8) {
-                    if let v = r.effectiveVerdict { VerdictPill(verdict: v) }
+                    if let v = r.effectiveVerdict { VerdictPill(verdict: v, chosen: r.userVerdict != nil) }
                     Text(r.reviewSource).font(.system(size: Theme.sz(13))).foregroundStyle(.secondary)
                 }
                 if !r.canFlagForCleanup {

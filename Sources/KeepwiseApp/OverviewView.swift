@@ -58,8 +58,15 @@ struct OverviewView: View {
         .background(Theme.lightbox)
         // Loaded on the reader's own connection; the page never waits on the database.
         // Keyed on the counts (not every refresh), so a running scan doesn't reload the page every few seconds for nothing.
+        // Coming back to Home shows what it had at once; only a change in the library works it out again.
+        .onAppear {
+            guard let last = store.homePage, last.key.scopeFolder == store.scopeFolder else { return }
+            data = last.data; cards = last.cards; noticed = last.noticed
+        }
         .task(id: OverviewKey(ready: store.facetsVersion > 0, facetsVersion: store.facetsVersion, scopeFolder: store.scopeFolder)) {
             guard store.facetsVersion > 0 else { return }   // counts first; this follows
+            let key = OverviewKey(ready: true, facetsVersion: store.facetsVersion, scopeFolder: store.scopeFolder)
+            guard store.homePage?.key != key else { return }
             let reader = store.counter, facets = store.facets, units = store.units
             async let d = reader.overview()
             async let c = reader.cleanupCards(facets, units: units)
@@ -69,6 +76,7 @@ struct OverviewView: View {
             let n = await reader.suggestions()
             guard !Task.isCancelled else { return }
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { noticed = n }
+            store.homePage = HomePage(key: key, data: dd, cards: cc, noticed: n)
         }
     }
 
@@ -706,7 +714,15 @@ struct SampleThumb: View {
     }
 }
 
-private struct OverviewKey: Equatable { let ready: Bool; let facetsVersion: Int; let scopeFolder: String? }
+struct OverviewKey: Equatable { let ready: Bool; let facetsVersion: Int; let scopeFolder: String? }
+
+/// What Home last showed.
+struct HomePage {
+    let key: OverviewKey
+    let data: OverviewData
+    let cards: [CleanupCard]
+    let noticed: [Learning.Suggestion]
+}
 
 /// "Keepwise noticed…": rules learned from your own choices, each one click (and one ⌘Z) away.
 struct NoticedCard: View {
