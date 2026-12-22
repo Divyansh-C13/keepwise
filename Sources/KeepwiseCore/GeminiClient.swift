@@ -52,6 +52,19 @@ public struct GeminiClient: Sendable {
         throw Self.classify(code: code, json: json, raw: data)
     }
 
+    /// Asks Google whether this key works. Free: it only lists the models.
+    public func verify(key: String) async throws {
+        var req = URLRequest(url: GeminiClient.base.appendingPathComponent("models"))
+        req.setValue(key, forHTTPHeaderField: "x-goog-api-key")
+        req.timeoutInterval = 20
+        try AppConfig.requireNetwork()
+        let data: Data, resp: URLResponse
+        do { (data, resp) = try await session.data(for: req) } catch { throw GeminiError.transport(error.localizedDescription) }
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 200 { return }
+        throw Self.classify(code: code, json: (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:], raw: data)
+    }
+
     /// Finish / block reasons that mean Google refused the content (not worth retrying on another model).
     static let blockReasons: Set<String> = ["SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII",
                                             "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION"]

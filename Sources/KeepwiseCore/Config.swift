@@ -251,6 +251,21 @@ public struct AppConfig: Codable, Sendable {
 public enum AIProvider: String, Codable, Sendable, CaseIterable {
     case gemini, claude
     public var name: String { self == .gemini ? "Google Gemini" : "Anthropic Claude" }
+    public var shortName: String { self == .gemini ? "Gemini" : "Claude" }
+    public var company: String { self == .gemini ? "Google" : "Anthropic" }
+    /// Where you make a key.
+    public var keyPage: URL { URL(string: self == .gemini ? "https://aistudio.google.com/apikey" : "https://platform.claude.com/settings/keys")! }
+    public var priceNote: String { self == .gemini ? "Free key" : "Paid per use" }
+    /// What the service may do with what it is sent (Gemini API terms of 23 March 2026; Anthropic commercial terms).
+    public var dataUse: String {
+        self == .gemini
+            ? "Free every day, up to Google’s limit. With a free key, Google may use what you send to improve its products, and people there may see it. Google says it doesn’t with a paid key."
+            : "You pay Anthropic for what you use and set a daily limit. Anthropic doesn’t train its models on what you send unless you allow it."
+    }
+    /// Whose key this is, when its beginning gives it away.
+    public static func owner(ofKey key: String) -> AIProvider? {
+        key.hasPrefix("sk-ant-") ? .claude : key.hasPrefix("AIza") ? .gemini : nil
+    }
 }
 
 /// Who and what must never be junked without asking.

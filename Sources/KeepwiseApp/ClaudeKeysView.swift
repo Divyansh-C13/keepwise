@@ -264,7 +264,7 @@ struct ClaudeKeySheet: View {
     private enum Field { case name, secret }
 
     private var needsSecret: Bool { edit.isNew || edit.replacing }
-    private var trimmed: String { secret.filter { !$0.isWhitespace } }
+    private var trimmed: String { AIKeySetup.clean(secret) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -315,23 +315,12 @@ struct ClaudeKeySheet: View {
         k.label = name.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? edit.key.label
         k.dailyLimit = limited ? limit : nil
         guard needsSecret else { done(k, false); dismiss(); return }
-        let key = trimmed, model = store.config.claudeModel, force = canSaveAnyway, others = others
-        guard key.hasPrefix("sk-ant-") else { problem = "That doesn’t look like a Claude key. They start with “sk-ant-”."; return }
-        guard !key.hasPrefix("sk-ant-admin") else { problem = "That is an Admin key, which can’t check photos. Create a normal API key instead."; return }
+        let key = trimmed, model = store.config.claudeModel, force = canSaveAnyway, others = others.map { ($0.id, $0.label) }
         busy = true; problem = nil
         Task {
-            let (why, retry): (String?, Bool) = await Task.detached(priority: .userInitiated) {
-                if let twin = others.first(where: { KeyStore.key(for: $0.id, service: KeyStore.anthropicService) == key }) {
-                    return ("This key is already saved as “\(twin.label)”.", false)
-                }
-                if !force {
-                    do { try await ClaudeClient().verify(model: model, key: key) }
-                    catch { return (ClaudeKeysSection.plain(error, model: model), true) }
-                }
-                return KeyStore.save(key, for: k.id, service: KeyStore.anthropicService) ? (nil, false) : ("macOS wouldn’t save the key in your Keychain.", false)
-            }.value
+            let why = await AIKeySetup.save(key, for: .claude, id: k.id, others: others, model: model, force: force)
             busy = false
-            if let why { problem = why; canSaveAnyway = retry; return }
+            if let why { problem = why.text; canSaveAnyway = why.canSaveAnyway; return }
             secret = ""
             done(k, !force); dismiss()
         }

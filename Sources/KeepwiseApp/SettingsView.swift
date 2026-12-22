@@ -34,6 +34,7 @@ struct AIProviderSettings: View {
     @State private var newLabel = ""
     @State private var newKey = ""
     @State private var geminiStatus = ""
+    @State private var geminiProblem: AIKeySetup.Problem?
     @State private var keyPresent: [String: Bool] = [:]
     @State private var testingGemini = false
     @State private var geminiTestResult: String?
@@ -51,9 +52,7 @@ struct AIProviderSettings: View {
             } header: {
                 Text("Optional cloud AI")
             } footer: {
-                Text(store.config.aiProvider == .gemini
-                     ? "Gemini uses free Google AI Studio keys and rotates across accounts automatically. Keepwise asks before sending previews. Items marked private are excluded."
-                     : "Claude is paid per use with a daily spending limit you choose. Items marked private are excluded. Previews can contain readable text.")
+                Text(store.config.aiProvider.dataUse + " Keepwise asks before every send. Files marked private are left out.")
                     .font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
             }
 
@@ -273,30 +272,21 @@ struct AIProviderSettings: View {
                 .font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
         } }
 
-        Section("Add a free Gemini key") {
+        Section("Add a Gemini key") {
             TextField("Name", text: $newLabel, prompt: Text("e.g. Personal"))
             SecureField("API key", text: $newKey, prompt: Text("Paste key from Google AI Studio"))
-            ViewThatFits(in: .horizontal) {
-                HStack {
-                    Link("Get a free key in Google AI Studio ↗", destination: URL(string: "https://aistudio.google.com/apikey")!)
-                        .font(.system(size: Theme.sz(12)))
-                    Spacer()
-                    if !geminiStatus.isEmpty {
-                        Text(geminiStatus).font(.system(size: Theme.sz(11))).foregroundStyle(.secondary)
-                    }
-                    Button("Save Key") { addGeminiAccount() }
-                        .disabled(newKey.trimmingCharacters(in: .whitespacesAndNewlines).count < 25)
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    Link("Get a free key in Google AI Studio ↗", destination: URL(string: "https://aistudio.google.com/apikey")!)
-                        .font(.system(size: Theme.sz(12)))
-                    FlowLayout(spacing: 10) {
-                        Button("Save Key") { addGeminiAccount() }
-                            .disabled(newKey.trimmingCharacters(in: .whitespacesAndNewlines).count < 25)
-                        if !geminiStatus.isEmpty {
-                            Text(geminiStatus).font(.system(size: Theme.sz(11))).foregroundStyle(.secondary)
-                        }
-                    }
+                .onChange(of: newKey) { geminiProblem = nil; if !newKey.isEmpty { geminiStatus = "" } }
+            if let geminiProblem {
+                Label(geminiProblem.text, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.brick)
+                    .font(.system(size: Theme.sz(12))).fixedSize(horizontal: false, vertical: true)
+            }
+            FlowLayout(spacing: 12) {
+                Button(geminiProblem?.canSaveAnyway == true ? "Save Anyway" : "Check and Save") { addGeminiAccount() }
+                    .disabled(AIKeySetup.clean(newKey).count < 20 || geminiStatus == "Checking…")
+                Link("Get a free key in Google AI Studio ↗", destination: AIProvider.gemini.keyPage)
+                    .font(.system(size: Theme.sz(12))).padding(.vertical, 4)
+                if !geminiStatus.isEmpty {
+                    Text(geminiStatus).font(.system(size: Theme.sz(12))).foregroundStyle(.secondary).padding(.vertical, 4)
                 }
             }
         }
@@ -310,16 +300,17 @@ struct AIProviderSettings: View {
     }
 
     private func addGeminiAccount() {
-        let key = newKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = AIKeySetup.clean(newKey), force = geminiProblem?.canSaveAnyway == true
         let typed = newLabel.trimmingCharacters(in: .whitespaces)
         let label = typed.isEmpty ? "Key \(store.config.accounts.count + 1)" : typed
         // The same name again replaces that account's key.
         let id = store.config.accounts.first { $0.label.lowercased() == label.lowercased() || $0.id.lowercased() == label.lowercased() }?.id
             ?? Account.newID(for: label, taken: store.config.accounts.map(\.id))
-        geminiStatus = "Saving…"
+        let others = store.config.accounts.filter { $0.id != id }.map { ($0.id, $0.label) }
+        geminiStatus = "Checking…"; geminiProblem = nil
         Task {
-            let ok = await Task.detached(priority: .userInitiated) { KeyStore.save(key, for: id) }.value
-            guard ok else { geminiStatus = "Couldn't save the key to the Keychain."; return }
+            geminiProblem = await AIKeySetup.save(key, for: .gemini, id: id, others: others, model: "", force: force)
+            guard geminiProblem == nil else { geminiStatus = ""; return }
             if !store.config.accounts.contains(where: { $0.id == id }) { store.config.accounts.append(Account(id: id, label: label)) }
             try? store.config.save()
             newKey = ""; newLabel = ""; geminiStatus = "Saved “\(label)”."
@@ -339,18 +330,7 @@ struct AIProviderSettings: View {
                         out.append("\(acct.label): no key saved")
                         continue
                     }
-                    var req = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models")!)
-                    req.setValue(key, forHTTPHeaderField: "x-goog-api-key")
-                    req.timeoutInterval = 15
-                    do {
-                        try AppConfig.requireNetwork()
-                        let (_, resp) = try await URLSession.shared.data(for: req)
-                        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                        out.append(code == 200 ? "\(acct.label): works" : [400, 401, 403].contains(code) ? "\(acct.label): Google didn't accept this key"
-                                   : "\(acct.label): Google answered with error \(code)")
-                    } catch {
-                        out.append("\(acct.label): couldn't reach Google")
-                    }
+                    out.append("\(acct.label): " + (await AIKeySetup.verify(key, for: .gemini, model: "")?.text ?? "works"))
                 }
                 return out
             }.value

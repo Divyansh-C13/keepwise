@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- A setup guide on the first screen: check files **on this Mac only**, or **with AI too**. **Set Up AI** walks through choosing Gemini or Claude, getting a key, pasting it and setting a daily limit, and checks the key before saving it. It also opens from the Welcome Guide, and from Check with AI when there is no key yet.
 - **What’s in This Folder…** (right-click a folder, or use the link in the folder bar): mark it as personal, a project, samples, papers or downloads, describe it in your own words, and optionally never send its files to AI. It covers the folders inside. Projects, samples and papers are never suggested for cleanup and stay out of best moments, People and the kept-photos export; search and AI use your description. Keepwise asks when a folder looks like a project. Also `keepwise folder describe` and the `describe_folder` tool for Claude.
 - Automatic updates: Keepwise checks once a day, shows when a new version is out with what changed, verifies the download, and installs it when you quit or choose Restart to Update. **Check for Updates…** is in the Keepwise menu, and both steps can be turned off in Settings.
 - Several Claude API keys, each with its own name and optional daily limit. When one is rate limited, out of credit or at its limit, Keepwise carries on with the next.
@@ -18,6 +19,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `keepwise help`, and `keepwise export file.csv` for a spreadsheet.
 
 ### Changed
+- The app now says plainly that Google may use what is sent with a free Gemini key to improve its products, and that people there may see it: in the setup guide, in Settings and before every send.
+- A new Gemini key is checked with Google before it is saved, like a Claude key.
+- Adding an empty folder says so, instead of "No new files".
 - Large libraries open much faster. Counts, lists and Home are answered from one index, and coming back to Home is immediate.
 - **To Review** counts the files that need a decision, not every file.
 - Suggestions Keepwise isn't sure about are called "Needs a look". "Decide Later" is only ever your own choice.

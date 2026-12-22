@@ -143,7 +143,9 @@ final class JobRunner {
                     }
                     if p.stoppedReason != nil { stopped = true; break }
                 }
-                let msg = stopped
+                let empty = !stopped && totalNew + totalSkipped + totalFailed == 0
+                let msg = empty ? "Nothing to add from \(label): it has no files, or only kinds you left out in Settings."
+                    : stopped
                     ? "Stopped scanning \(label) after \(totalNew.fileCountText)."
                     : (totalNew == 0 ? "No new files in \(label)" : totalSkipped == 0 ? "Added \(totalNew.fileCountText) from \(label)" : "Found \(totalNew == 1 ? "1 new or changed file" : "\(totalNew.formatted()) new or changed files") in \(label)")
                         + (totalFailed > 0 ? ", \(totalFailed.formatted()) couldn't be read." : ".")
@@ -161,7 +163,7 @@ final class JobRunner {
                   + journalFailed
                 let full = ([msg] + notes).joined(separator: " ")
                 let issues = warnings + journalFailed
-                let status: Outcome = stopped ? .stopped : (!issues.isEmpty || totalFailed > 0 ? .attention : .complete)
+                let status: Outcome = stopped ? .stopped : (empty || !issues.isEmpty || totalFailed > 0 ? .attention : .complete)
                 let moves = renamed
                 await MainActor.run { [weak self] in
                     for r in moves {
@@ -204,12 +206,9 @@ final class JobRunner {
                 try Task.checkCancellation()
                 guard hasKey else {
                     running = false; networkJob = false; title = ""; detail = ""; startedAt = nil
-                    let ask = NSAlert()
-                    ask.messageText = "Set up cloud AI?"
-                    ask.informativeText = "Keepwise already finds copies, similar shots and problem photos on this Mac, without AI.\n\nCloud AI adds descriptions and better suggestions. It needs your own Claude or Gemini key, and you choose what is sent."
-                    ask.addButton(withTitle: "Open Settings…")
-                    ask.addButton(withTitle: "Not Now")
-                    if await ask.answer() == .alertFirstButtonReturn { NotificationCenter.default.post(name: .openAISettings, object: nil) }
+                    // Keys are there but switched off, or gone from the Keychain: Settings shows which. Otherwise, the guide.
+                    let listed = config.aiProvider == .claude ? config.claudeKeysSetting?.isEmpty == false : !config.accounts.isEmpty
+                    NotificationCenter.default.post(name: listed ? .openAISettings : .setUpAI, object: nil)
                     return
                 }
                 let (eligible, excluded) = try await store.reader.aiSelection(query: query, folder: folder, selected: paths, whole: whole, hidden: hidden)
@@ -222,8 +221,8 @@ final class JobRunner {
                     ? (config.claudeDailyBudget > 0
                         ? String(format: "Uses your paid Claude account (daily limit $%.2f).", config.claudeDailyBudget)
                         : "Uses your paid Claude account (no daily limit set).")
-                    : "Uses your free Gemini daily quota (no charges on free keys)."
-                alert.informativeText = "\(scope)\n\nEach file is sent as a small preview or its text, with its name, date, camera and place, and names from Google Photos. Previews can show faces and writing; masking of text is limited. Private files are never sent.\n\n\(costLine)"
+                    : "Uses your Gemini keys (free keys are never charged). With a free key, Google may use what you send to improve its products, and people there may see it."
+                alert.informativeText = "\(scope)\n\nEach file is sent as a small preview or its text, with its name, date, camera and place, names from Google Photos, and what you wrote about its folder. Previews can show faces and writing; masking of text is limited. Private files are never sent.\n\n\(costLine)"
                     + (excluded > 0 ? "\n\n\(excluded.fileCountText) left out: already checked, private or copies." : "")
                 alert.addButton(withTitle: "Cancel")
                 alert.addButton(withTitle: "Send to \(provider)")

@@ -84,6 +84,23 @@ func claudeKeyChecks() async throws {
     check(cfg.claudeKeys == [one] && cfg.claudeKeyName("two") == "Work (removed)" && cfg.claudeKeyName("one") == "Home")
     let back = try JSONDecoder().decode(AppConfig.self, from: JSONEncoder().encode(cfg))
     check(back.claudeKeys == [one] && back.claudeKeyName("two") == "Work (removed)")
+
+    // First-run setup: a pasted key tells whose it is, and joins the list without pushing another out.
+    check(AIProvider.owner(ofKey: "sk-ant-api03-abc") == .claude && AIProvider.owner(ofKey: "AIzaSyExample") == .gemini && AIProvider.owner(ofKey: "something else") == nil)
+    var setup = AppConfig()
+    check(!setup.cloudAISetUp)
+    let g1 = setup.spot(forNew: .gemini)
+    setup.add(g1, for: .gemini)
+    let g2 = setup.spot(forNew: .gemini)
+    setup.add(g2, for: .gemini)
+    check(setup.cloudAISetUp && setup.aiProvider == .gemini && setup.accounts.map(\.label) == ["My Gemini key", "My Gemini key 2"] && g1.id != g2.id)
+    setup.add((ClaudeKey.firstID, "My Claude key"), for: .claude)
+    check(setup.aiProvider == .claude && setup.claudeKeys.map(\.id) == ["default"] && setup.accounts.count == 2)
+    setup.add(("key-2", "My Claude key 2"), for: .claude)
+    setup.add(("key-2", "My Claude key 2"), for: .claude)
+    check(setup.claudeKeys.map(\.id) == ["default", "key-2"])
+    // What Google may do with files sent on a free key is said wherever a service is chosen.
+    check(AIProvider.gemini.dataUse.contains("improve its products") && !AIProvider.claude.dataUse.contains("improve its products"))
     check(ClaudeKey.hint("sk-ant-api03-abcdefghWXYZ") == "…WXYZ" && ClaudeKey.hint("short") == "")
 
     // What the app does with real answers from the service.

@@ -29,12 +29,13 @@ struct KeepwiseApp: App {
         // One window: a folder opened from Finder or the Dock joins it instead of opening another.
         Window("Keepwise", id: "main") {
             ContentView()
+                .welcomeGuide()
+                .aiSetup()
                 .environment(store)
                 .environment(jobs)
                 .environment(work)
                 .frame(minWidth: 820, minHeight: 560)
                 .textSizeRoot()
-                .welcomeGuide()
                 .shortcutGuide()
                 .task { Updater.shared.start() }
         }
@@ -48,6 +49,8 @@ struct KeepwiseApp: App {
                 Button("Add Folder…") { NotificationCenter.default.post(name: .scanFolder, object: nil) }
                     .keyboardShortcut("o")
                     .disabled(jobs.running)
+                Button("What’s in This Folder…") { if let f = store.scopeFolder { store.describing = FolderNoteRequest(path: f) } }
+                    .disabled(store.scopeFolder == nil || store.reviewOpen)
                 Button("Check for New Files") { jobs.checkForNewFiles(store: store) }
                     .keyboardShortcut("r")
                     .disabled(jobs.running || store.isNew)
@@ -170,6 +173,7 @@ extension Notification.Name {
     /// A photo was clicked: bring the details panel back if it was hidden.
     static let showDetails = Notification.Name("Keepwise.showDetails")
     static let showWelcome = Notification.Name("Keepwise.showWelcome")
+    static let setUpAI = Notification.Name("Keepwise.setUpAI")
     static let toggleInspector = Notification.Name("Keepwise.toggleInspector")
     static let exportCSV = Notification.Name("Keepwise.exportCSV")
     static let moveList = Notification.Name("Keepwise.moveList")
