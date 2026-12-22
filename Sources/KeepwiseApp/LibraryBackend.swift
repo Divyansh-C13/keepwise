@@ -40,14 +40,6 @@ struct ItemPage: Sendable {
     var version: Int64
 }
 
-struct UsageDay: Sendable, Equatable {
-    let day: String
-    let geminiRequests: Int
-    let geminiTokens: Int
-    let claudeRequests: Int
-    let claudeUSD: Double
-}
-
 struct QuotaRow: Sendable, Equatable {
     let account: String
     let model: String
@@ -409,16 +401,11 @@ actor LibraryReader {
         (try? db.spendUSD(day: day, provider: provider)) ?? 0
     }
 
+    func claudeUsage() -> [ClaudeUsageLine] { (try? db.claudeUsage()) ?? [] }
+    func claudeSpentToday() -> [String: Double] { (try? db.claudeSpentToday()) ?? [:] }
+    func geminiUsage(since day: String?) -> [GeminiUsageLine] { (try? db.geminiUsage(since: day)) ?? [] }
     func aiDailyLog(provider: String) -> [Database.AIDailyLine] { (try? db.aiDailyLog(provider: provider)) ?? [] }
     func recentAIChecks(provider: String) -> [Database.AICheckLine] { (try? db.recentAIChecks(provider: provider)) ?? [] }
-
-    /// AI use per day, both providers: Gemini requests/tokens (free tier) and Claude requests/spend.
-    func usageHistory(days: Int = 14) -> [UsageDay] {
-        ((try? db.usageHistory(days: days)) ?? []).map {
-            UsageDay(day: $0.day, geminiRequests: $0.geminiRequests, geminiTokens: $0.geminiTokens,
-                     claudeRequests: $0.claudeRequests, claudeUSD: $0.claudeUSD)
-        }
-    }
 
     /// Volumes referenced by any file in the library (including missing files on unplugged drives), plus which ones have missing rows.
     func volumeStatus() -> (all: Set<String>, missing: Set<String>) {

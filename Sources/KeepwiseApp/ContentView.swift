@@ -242,6 +242,8 @@ struct ContentView: View {
             .textSizeRoot()
         }
         .onReceive(NotificationCenter.default.publisher(for: .scanFolder)) { _ in chooseFolder() }
+        .onReceive(NotificationCenter.default.publisher(for: .openFolders)) { _ in addWaitingFolders() }
+        .onAppear { addWaitingFolders() }
         .onReceive(NotificationCenter.default.publisher(for: .exportCSV)) { _ in exportCSV() }
         .onReceive(NotificationCenter.default.publisher(for: .moveList)) { _ in
             if !store.selection.isEmpty {
@@ -347,6 +349,13 @@ struct ContentView: View {
             .labelStyle(.titleAndIcon)
             .help(showInspector ? "Hide the details panel (⌥⌘I)" : "Show the details panel (⌥⌘I)")
         }
+    }
+
+    private func addWaitingFolders() {
+        let folders = AppDelegate.waitingFolders
+        guard !folders.isEmpty, !jobs.running else { return }
+        AppDelegate.waitingFolders = []
+        jobs.scanFolders(folders, store: store)
     }
 
     private func chooseFolder() {

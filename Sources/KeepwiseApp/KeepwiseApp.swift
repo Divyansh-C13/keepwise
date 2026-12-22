@@ -82,6 +82,11 @@ struct KeepwiseApp: App {
             ActivityView().environment(store).environment(jobs).environment(work).frame(minWidth: 720, minHeight: 500).textSizeRoot()
         }
 
+        Window("AI Usage", id: "usage") {
+            UsageView().environment(store).environment(jobs).frame(minWidth: 620, minHeight: 480).textSizeRoot()
+        }
+        .defaultSize(width: 900, height: 760)
+
         Settings {
             SettingsView().environment(store).frame(minWidth: 660, idealWidth: 700, minHeight: 540, idealHeight: 600).textSizeRoot()
         }
@@ -90,10 +95,17 @@ struct KeepwiseApp: App {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor static weak var activeJobs: JobRunner?
+    /// Folders dropped on the Dock icon before the window was ready.
+    @MainActor static var waitingFolders: [URL] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+    }
+    /// Drop a folder on the Dock icon, or use Open With ▸ Keepwise, to add it.
+    @MainActor func application(_ application: NSApplication, open urls: [URL]) {
+        Self.waitingFolders += urls.filter(\.hasDirectoryPath)
+        NotificationCenter.default.post(name: .openFolders, object: nil)
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     @MainActor func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -113,6 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 extension Notification.Name {
+    static let openFolders = Notification.Name("Keepwise.openFolders")
     static let practiceReview = Notification.Name("Keepwise.practiceReview")
     static let shortcutGuide = Notification.Name("Keepwise.shortcutGuide")
     static let scanFolder = Notification.Name("Keepwise.scanFolder")

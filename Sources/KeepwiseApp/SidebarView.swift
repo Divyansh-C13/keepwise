@@ -91,6 +91,21 @@ struct SidebarView: View {
                 }
                 .buttonStyle(.plain)
                 .help("Review files moved to Cleanup, put them back, or move them to Trash")
+
+                if !store.config.localOnly {
+                    Button { openWindow(id: "usage") } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "chart.bar.xaxis").foregroundStyle(Theme.indigo).frame(width: Theme.sz(18))
+                            Text("AI Usage").lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 4)
+                        }
+                        .font(.system(size: Theme.sz(13)))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("What cloud AI checked and what it cost")
+                }
             }
         }
         .listStyle(.sidebar)

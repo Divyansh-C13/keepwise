@@ -356,7 +356,8 @@ func call(_ name: String, _ a: Object, progress: RequestProgress) async throws -
         let monthAgo = QuotaDay.day(Date().addingTimeInterval(-30 * 86_400))
         return json(["day": QuotaDay.today, "resets_at": isoString(QuotaDay.nextReset),
                      "provider": cfg.aiProvider.rawValue,
-                     "claude": ["model": cfg.claudeModel, "effort": cfg.claudeEffort, "key_in_keychain": KeyStore.anthropicKey != nil,
+                     "claude": ["model": cfg.claudeModel, "effort": cfg.claudeEffort, "key_in_keychain": !cfg.readyClaudeKeys().isEmpty,
+                                "keys": claudeKeyStatus(cfg, db: db),
                                 "daily_budget_usd": cfg.claudeDailyBudget,
                                 "spent_today_usd": (try? db.spendUSD(day: QuotaDay.today, provider: "claude")) ?? 0,
                                 "last_30_days": (try? db.spendRows(since: monthAgo)) ?? []],
@@ -381,22 +382,19 @@ func call(_ name: String, _ a: Object, progress: RequestProgress) async throws -
         if settingsChanged { try cfg.save() }
         var test: [String: Any]?
         if a["test"] as? Bool == true {
-            if let key = KeyStore.anthropicKey {
+            if let key = cfg.readyClaudeKeys().first?.key {
                 do {
-                    let r = try await ClaudeClient().selfTest(model: cfg.claudeModel, key: key, effort: cfg.claudeEffort)
-                    let usd = ClaudeModels.cost(model: cfg.claudeModel, input: r.usage.input, output: r.usage.output,
-                                                cacheRead: r.usage.cacheRead, cacheWrite: r.usage.cacheWrite)
-                    try? db.addSpend(day: QuotaDay.today, provider: "claude", model: cfg.claudeModel, input: r.usage.input,
-                                     output: r.usage.output, cacheRead: r.usage.cacheRead, cacheWrite: r.usage.cacheWrite, usd: usd)
-                    test = ["ok": true, "served_by": r.model, "answers": r.answers,
+                    let (r, usd) = try await ClaudeClient().test(key: key, config: cfg, db: db)
+                    test = ["ok": true, "key": key.label, "served_by": r.model, "answers": r.answers,
                             "description": r.description.flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? NSNull(),
                             "tokens": ["input": r.usage.input, "output": r.usage.output, "cache_read": r.usage.cacheRead,
                                        "cache_write": r.usage.cacheWrite], "cost_usd": usd]
-                } catch { test = ["ok": false, "error": "\(error)"] }
+                } catch { test = ["ok": false, "key": key.label, "error": "\(error)"] }
             } else { test = ["ok": false, "error": "\(ClaudeSetupError.noKey)"] }
         }
         return json(["settings_saved": settingsChanged, "local_only": cfg.localOnly, "test": test ?? NSNull(), "provider": cfg.aiProvider.rawValue, "claude_model": cfg.claudeModel, "effort": cfg.claudeEffort,
-                     "daily_budget_usd": cfg.claudeDailyBudget, "claude_key_in_keychain": KeyStore.anthropicKey != nil,
+                     "daily_budget_usd": cfg.claudeDailyBudget, "claude_key_in_keychain": !cfg.readyClaudeKeys().isEmpty,
+                     "claude_keys": claudeKeyStatus(cfg, db: db),
                      "models": ClaudeModels.catalog.map { ["id": $0.id, "name": $0.name, "input_per_mtok": $0.input,
                                                            "output_per_mtok": $0.output, "about": $0.blurb] }])
 
@@ -516,4 +514,12 @@ private func choose(_ choice: Verdict?, paths: [String], db: Database, progress:
     }
     Learning.recordBatch(db: db, changes: changes)
     return changes.count
+}
+
+/// Your Claude keys by name, with today's spend. Never the keys themselves.
+private func claudeKeyStatus(_ cfg: AppConfig, db: Database) -> [[String: Any]] {
+    let spent = (try? db.claudeSpentToday()) ?? [:], ready = Set(cfg.readyClaudeKeys().map(\.key.id))
+    return cfg.claudeKeys.map { k in
+        ["name": k.label, "on": k.enabled, "ready": ready.contains(k.id), "spent_today_usd": spent[k.id] ?? 0, "daily_limit_usd": k.dailyLimit ?? NSNull()]
+    }
 }
