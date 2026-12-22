@@ -594,11 +594,12 @@ struct ContentView: View {
             guard !paths.isEmpty else { store.showToast("Nothing eligible to move to Cleanup. Check for missing files, Keep choices or copies without a verified original."); return }
             moveSelection = nil; moveSplit = split; confirmMove = true
         }
+        let wholeGroup = if case .query = req.source { true } else { false }
         if case .paths(let p) = req.source, p.count < 1000 {
             Task {
                 do {
                     let paths = try await gather()
-                    let split = try await Task.detached(priority: .userInitiated) { try MoveService.partition(paths) }.value
+                    let split = try await Task.detached(priority: .userInitiated) { try MoveService.partition(paths, wholeGroup: false) }.value
                     show(paths, split)
                 } catch { store.lastError = "\(error)" }
             }
@@ -608,7 +609,7 @@ struct ContentView: View {
             let paths = try await gather()
             try ctx.checkCancelled()
             ctx.progress(0, 0, "\(paths.count.fileCountText): checking protection")
-            let split = try MoveService.partition(paths)
+            let split = try MoveService.partition(paths, wholeGroup: wholeGroup)
             try ctx.checkCancelled()
             await show(paths, split)
             return ""   // the preview says it all

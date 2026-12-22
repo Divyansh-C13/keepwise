@@ -593,6 +593,11 @@ struct CleanupDeck: View {
     }
 }
 
+private extension CleanupCard {
+    /// Being big is no reason to let a file go, so those cards only open the list.
+    var offersMove: Bool { source != .issue(.largeVideo) && source != .issue(.largeFile) }
+}
+
 struct CleanupCardView: View {
     @Environment(LibraryStore.self) private var store
     let card: CleanupCard
@@ -629,11 +634,11 @@ struct CleanupCardView: View {
                 HStack(spacing: 8) {
                     reviewButton
                     Spacer(minLength: 4)
-                    cleanupButton
+                    if card.offersMove { cleanupButton }
                 }
                 FlowLayout(spacing: 8) {
                     reviewButton
-                    cleanupButton
+                    if card.offersMove { cleanupButton }
                 }
             }
         }

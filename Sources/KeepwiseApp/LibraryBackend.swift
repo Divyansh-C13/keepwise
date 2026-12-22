@@ -808,8 +808,8 @@ enum MoveService {
                            skipped: r.skipped.count)
     }
 
-    static func partition(_ paths: [String]) throws -> LibraryActions.Partition {
-        try LibraryActions.partition(paths, db: try Database(), destination: nil, captureFingerprints: true)
+    static func partition(_ paths: [String], wholeGroup: Bool) throws -> LibraryActions.Partition {
+        try LibraryActions.partition(paths, db: try Database(), destination: nil, captureFingerprints: true, wholeGroup: wholeGroup)
     }
 
     /// Puts a batch back, and tells Learning each returned file was wanted after all (a strong "keep").
