@@ -454,7 +454,7 @@ public final class LocalPipeline {
         guard (try db.query("SELECT 1 FROM media LIMIT 1")).first != nil else { return }
         let dir = db.url.deletingLastPathComponent().appendingPathComponent("backups", isDirectory: true)
         let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        let newest = files.filter { $0.pathExtension == "sqlite" }
+        let newest = files.filter { $0.pathExtension == "sqlite" && !$0.lastPathComponent.hasPrefix(".") }
             .compactMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }.max()
         if let newest, Date().timeIntervalSince(newest) < 3600 { return }
         try db.backup(reason: "before-scan")

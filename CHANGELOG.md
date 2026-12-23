@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- Keepwise now keeps two copies of your library instead of up to 19: the newest daily snapshot, and the newest safety copy from before a scan, AI re-check or move. A library of 200,000 files needs about 2 GB for each. The folder you chose for daily snapshots also keeps only the newest.
+
+### Fixed
+- Safety copies made before the app was renamed counted as the newest, so they were never cleared and could push out new ones.
+- A copy that was cut short is cleared, and never listed as a safety copy.
+
 ## [0.2.0] - 2026-12-22
 
 ### Added

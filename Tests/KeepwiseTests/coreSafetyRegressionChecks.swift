@@ -341,11 +341,11 @@ func libraryRecoveryAndErrorChecks() throws {
         check(!fm.fileExists(atPath: corruptTarget.path + "-wal"))
         check(!fm.fileExists(atPath: corruptTarget.path + "-shm"))
         check(try Database(url: corruptTarget).record(path: photo.path)?.userVerdict == .keep)
-        // Routine backups prune `backups/` to 12; the copy of a replaced library lives outside it.
+        // Routine backups keep only the newest in `backups/`; the copy of a replaced library lives outside it.
         check(corruptBackup.deletingLastPathComponent().lastPathComponent == "before-restore")
         do {
             let db = try Database(url: corruptTarget)
-            for _ in 0..<14 { try db.backup(reason: "before-scan") }
+            for _ in 0..<3 { try db.backup(reason: "before-scan") }
         }
         check(fm.fileExists(atPath: corruptBackup.path))
 

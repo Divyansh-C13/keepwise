@@ -832,26 +832,27 @@ public final class Database {
 
     /// Existing scan fingerprint for skip-if-unchanged: (size, mtime) stored inside the record.
     /// Consistent snapshot of the whole database (safe while other connections are writing).
-    /// Keeps the newest `keep` backups in Application Support/Keepwise/backups.
+    /// Keeps the newest `keep` in Application Support/Keepwise/backups, whatever they were made for: each is a full
+    /// copy (gigabytes for a big library), and the daily snapshot in `backups/nightly` is a second one.
     @discardableResult
-    public func backup(reason: String, keep: Int = 3) throws -> URL {
+    public func backup(reason: String, keep: Int = 1) throws -> URL {
+        let fm = FileManager.default
         let dir = url.deletingLastPathComponent().appendingPathComponent("backups", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyyMMdd-HHmmss-SSS"
         // Unique even when two processes back up in the same millisecond.
         let tag = UUID().uuidString.prefix(4)
         let out = dir.appendingPathComponent("keepwise-\(f.string(from: Date()))-\(tag)-\(reason).sqlite")
-        try run("VACUUM INTO ?", [out.path])
-        // Keep the newest `keep` per reason (a burst of scans must not push out the before-move backup), 12 overall.
-        let old = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
-            .filter { $0.pathExtension == "sqlite" }.sorted { $0.lastPathComponent > $1.lastPathComponent }
-        var perReason: [String: Int] = [:], total = 0
-        for u in old {
-            let parts = u.deletingPathExtension().lastPathComponent.components(separatedBy: "-")
-            let r = parts.count > 5 ? parts.dropFirst(5).joined(separator: "-") : (parts.last ?? "")
-            perReason[r, default: 0] += 1; total += 1
-            if perReason[r]! > keep || total > 12 { try? FileManager.default.removeItem(at: u) }
+        // Written under a hidden name first, so a copy cut short is never mistaken for a good one.
+        let part = dir.appendingPathComponent(".\(UUID().uuidString).sqlite")
+        do {
+            try run("VACUUM INTO ?", [part.path])
+            try fm.moveItem(at: part, to: out)
+        } catch {
+            Maintenance.removePart(part)
+            throw error
         }
+        Maintenance.trim(dir, prefixes: ["keepwise-", "photosense-"], keep: keep)
         return out
     }
 

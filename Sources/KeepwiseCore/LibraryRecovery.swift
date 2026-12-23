@@ -199,7 +199,7 @@ public enum LibraryRecovery {
         // Validate the safety copy before creating any backup or touching target.
         try validate(snapshot)
 
-        // A separate folder: Database.backup prunes `backups/` to the newest 12, and the copy of a
+        // A separate folder: Database.backup keeps only the newest in `backups/`, and the copy of a
         // replaced library must survive however many routine backups follow.
         let dir = targetDir.appendingPathComponent("backups", isDirectory: true)
             .appendingPathComponent("before-restore", isDirectory: true)

@@ -2,7 +2,7 @@ import Foundation
 
 /// Keeps the library small and safe, once a day: files gone for months are tidied away (your choices kept for if
 /// they come back, AI results kept by content), prints nothing points to are dropped, and a snapshot of the library
-/// is kept (the newest 7), optionally also copied to a folder you choose, such as one Google Drive syncs.
+/// is kept (only the newest), optionally also copied to a folder you choose, such as one Google Drive syncs.
 public enum Maintenance {
     public struct Report: Sendable {
         public var tidied = 0
@@ -51,7 +51,7 @@ public enum Maintenance {
 
     /// Today's snapshot of the library (the rebuildable cache left out) in `backups/nightly`, newest `keep` kept;
     /// also copied to `copyTo` when given (only Keepwise's own snapshots there are ever removed).
-    public static func snapshot(db: Database, copyTo: URL? = nil, keep: Int = 7, now: Date = Date()) throws -> (local: URL, copied: URL?) {
+    public static func snapshot(db: Database, copyTo: URL? = nil, keep: Int = 1, now: Date = Date()) throws -> (local: URL, copied: URL?) {
         let fm = FileManager.default
         let dir = db.url.deletingLastPathComponent().appendingPathComponent("backups/nightly", isDirectory: true)
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -59,7 +59,7 @@ public enum Maintenance {
         let name = "keepwise-nightly-\(f.string(from: now)).sqlite"
         let out = dir.appendingPathComponent(name)
         let tmp = dir.appendingPathComponent(".\(UUID().uuidString).sqlite")
-        try db.run("VACUUM main INTO ?", [tmp.path])
+        do { try db.run("VACUUM main INTO ?", [tmp.path]) } catch { removePart(tmp); throw error }
         if fm.fileExists(atPath: out.path) { try fm.removeItem(at: out) }
         try fm.moveItem(at: tmp, to: out)
         trim(dir, keep: keep)
@@ -86,12 +86,25 @@ public enum Maintenance {
         return name
     }
 
-    static func trim(_ dir: URL, keep: Int) {
+    /// Keeps the newest `keep` of Keepwise's own copies in `dir`, by the date in their names (not the name itself:
+    /// the app was renamed), and clears copies that were cut short more than a day ago. Other files are left alone.
+    static func trim(_ dir: URL, prefixes: [String] = ["keepwise-nightly-", Keepwise.Legacy.nightlyPrefix], keep: Int) {
         let fm = FileManager.default
-        let ours = ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? [])
-            .filter { ($0.hasPrefix("keepwise-nightly-") || $0.hasPrefix(Keepwise.Legacy.nightlyPrefix)) && $0.hasSuffix(".sqlite") }
-            .sorted { Maintenance.snapshotStamp($0) > Maintenance.snapshotStamp($1) }
-        for old in ours.dropFirst(keep) { try? fm.removeItem(at: dir.appendingPathComponent(old)) }
+        let names = (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
+        let ours = names.filter { $0.hasSuffix(".sqlite") }
+            .compactMap { n in prefixes.first { n.hasPrefix($0) }.map { (name: n, stamp: String(n.dropFirst($0.count))) } }
+            .sorted { $0.stamp > $1.stamp }
+        for old in ours.dropFirst(max(1, keep)) { try? fm.removeItem(at: dir.appendingPathComponent(old.name)) }
+        for n in names where n.hasPrefix(".") && n.hasSuffix(".sqlite") {
+            let u = dir.appendingPathComponent(n)
+            if let d = (try? fm.attributesOfItem(atPath: u.path))?[.modificationDate] as? Date, Date().timeIntervalSince(d) > 86400 {
+                removePart(u)
+            }
+        }
+    }
+
+    static func removePart(_ u: URL) {
+        for suffix in ["", "-journal", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: u.path + suffix) }
     }
 
     /// Due when the last run was 20 hours ago or more (or never).

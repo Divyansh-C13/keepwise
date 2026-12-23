@@ -101,7 +101,29 @@ func hygieneChecks() throws {
         try db.deleteRecord(path: base.appendingPathComponent("A/c.jpg").path)
         check(try Maintenance.pruneOrphanPrints(db: db) == 1)
 
-        // Nightly snapshot: one per day, the newest 7 kept, here and in the folder you chose.
+        // Safety copies: only the newest is kept, whatever it was made for. Copies from before the rename count by
+        // date, not by name ("photosense-…" sorts after "keepwise-…"), and unfinished copies are cleared.
+        let backupsDir = dbURL.deletingLastPathComponent().appendingPathComponent("backups")
+        for old in ["photosense-20261219-113013-744-EAD8-before-scan.sqlite", "photosense-20261204-before-people.sqlite"] {
+            try Data("old".utf8).write(to: backupsDir.appendingPathComponent(old))
+        }
+        let stale = backupsDir.appendingPathComponent(".stale.sqlite"), busy = backupsDir.appendingPathComponent(".busy.sqlite")
+        try Data("half".utf8).write(to: stale); try Data("half".utf8).write(to: busy)
+        try fm.setAttributes([.modificationDate: Date().addingTimeInterval(-2 * 86400)], ofItemAtPath: stale.path)
+        try Data("mine".utf8).write(to: backupsDir.appendingPathComponent("my-own.sqlite"))
+        _ = try db.backup(reason: "before-reanalyse")
+        let newestCopy = try db.backup(reason: "before-scan")
+        check(fm.fileExists(atPath: newestCopy.path))
+        check(try fm.contentsOfDirectory(atPath: backupsDir.path).filter { $0.hasSuffix(".sqlite") }.sorted()
+              == [".busy.sqlite", newestCopy.lastPathComponent, "my-own.sqlite"].sorted())
+
+        // The daily copy keeps only the newest by default.
+        let oneDir = base.appendingPathComponent("one")
+        for day in 0..<3 { _ = try Maintenance.snapshot(db: db, copyTo: oneDir, now: now.addingTimeInterval(Double(day - 30) * 86400)) }
+        check(try fm.contentsOfDirectory(atPath: oneDir.path).filter { $0.hasSuffix(".sqlite") }.count == 1)
+        check(try fm.contentsOfDirectory(atPath: backupsDir.appendingPathComponent("nightly").path).filter { $0.hasSuffix(".sqlite") }.count == 1)
+
+        // A longer history can still be asked for: one per day, here and in the folder you chose.
         let away = base.appendingPathComponent("Google Drive/Keepwise backups")
         for day in 0..<9 {
             let when = now.addingTimeInterval(Double(day - 9) * 86400)

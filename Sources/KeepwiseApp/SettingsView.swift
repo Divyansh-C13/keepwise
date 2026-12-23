@@ -621,7 +621,7 @@ struct AboutSettings: View {
             } header: {
                 Text("Daily snapshot")
             } footer: {
-                Text("Once a day Keepwise saves a copy of your library: choices, AI results and people, not the photos themselves. The newest 7 are kept. Choose a folder that iCloud Drive, Google Drive or another backup covers to have a copy outside this Mac too.")
+                Text("Once a day Keepwise saves a copy of your library: choices, AI results and people, not the photos themselves. Only the newest is kept, to save space. Choose a folder that iCloud Drive, Google Drive or another backup covers to have a copy outside this Mac too.")
                     .font(.system(size: Theme.sz(11.5))).foregroundStyle(.secondary)
             }
 
@@ -672,7 +672,7 @@ struct AboutSettings: View {
                     }
                 }
                 if backups.isEmpty {
-                    Text("None yet. A safety copy is saved automatically before each scan, re-check or move.").foregroundStyle(.secondary)
+                    Text("None yet. A safety copy is saved automatically before a scan, re-check or move, and the newest is kept.").foregroundStyle(.secondary)
                 } else {
                     ForEach(backups, id: \.url) { item in
                         HStack {
